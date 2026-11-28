@@ -54,7 +54,7 @@ export default async function InvitePage() {
         mode="family"
         eyebrow="Family"
         title="Invite Someone"
-        context="Bring a family member into the site, or give a guest access to one of the homes. They sign in with the email you invite, using the same magic link everyone uses."
+        context="Bring a family member into the site, or give a guest access to one of the homes. They sign in with the email you invite, using the same sign-in link everyone uses."
       />
       <SalonPanel>
         <InvitationsSection

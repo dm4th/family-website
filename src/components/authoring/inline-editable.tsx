@@ -30,7 +30,7 @@ export function InlineEditable({
   action,
   children,
   editLabel = "Edit",
-  savedMessage = "Saved. Logged to revisions.",
+  savedMessage = "Saved.",
 }: {
   /** Accessible name of the thing being edited, e.g. "About". */
   label: string;

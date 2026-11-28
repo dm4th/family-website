@@ -18,6 +18,7 @@ import {
   type CalendarBand,
   type DateSelection,
 } from "./month-calendar";
+import { formatShortDate } from "@/lib/dates";
 
 const initial: BookingActionState = { status: "idle" };
 
@@ -98,15 +99,6 @@ function nightCount(startIso: string, lastNightIso: string): number {
   if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
   const ms = e.getTime() - s.getTime();
   return Math.max(0, Math.round(ms / 86_400_000) + 1);
-}
-
-function formatHumanDate(iso: string): string {
-  const d = fromIso(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-  }).format(d);
 }
 
 export function BookingRequestForm({
@@ -226,13 +218,13 @@ export function BookingRequestForm({
         {range && nights > 0 && (
           <p className="text-sm text-foreground-muted">
             {nights} night{nights === 1 ? "" : "s"} · arrive{" "}
-            {formatHumanDate(range.start)}, depart{" "}
-            {formatHumanDate(exclusiveEnd)}
+            {formatShortDate(range.start)}, depart{" "}
+            {formatShortDate(exclusiveEnd)}
           </p>
         )}
         {awaitingLastNight && (
           <p className="text-sm text-foreground-muted">
-            Arrive {formatHumanDate(selection!.start)} selected. Pick your last
+            Arrive {formatShortDate(selection!.start)} selected. Pick your last
             night to finish.
           </p>
         )}

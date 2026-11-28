@@ -57,7 +57,7 @@ export function generationAnchor(generation: number): string | null {
 }
 
 /** Shown in the directory when a member has no generation set. */
-export const GENERATION_UNSET_LABEL = "Generation Not Set";
+export const GENERATION_UNSET_LABEL = "Generation not yet set";
 
 /** Hint shown under the generation control on the welcome + edit forms. */
 export const GENERATION_HINT =

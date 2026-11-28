@@ -6,6 +6,7 @@ import { BriefingPanel, PageIntro } from "@/components/shell";
 import { MembersSection } from "./members-section";
 import { InvitationsSection } from "./invitations-section";
 import { PropertiesSection } from "./properties-section";
+import { formatStayRange } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -100,7 +101,7 @@ export default async function AdminPage() {
       <BriefingPanel>
         <Section
           title="Invitations"
-          description="Create an invitation, then either share the portal URL or click 'Email magic link' to send them a sign-in email. The role is applied automatically on first sign-in."
+          description="Create an invitation, then either share the portal URL or click Email Sign-In Link to send them one. The role is applied automatically on first sign-in."
         >
           <InvitationsSection
             invitations={(invitations ?? []).map((i) => ({
@@ -167,7 +168,7 @@ export default async function AdminPage() {
                       <p className="text-sm text-foreground">
                         {prop?.name ?? "—"}{" "}
                         <span className="text-foreground-subtle">
-                          · {b.start_date} → {b.end_date}
+                          · {formatStayRange(b.start_date, b.end_date)}
                         </span>
                       </p>
                       <p className="mt-1 text-xs text-foreground-subtle">
