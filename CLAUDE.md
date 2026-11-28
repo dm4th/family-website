@@ -16,6 +16,25 @@ If you're picking up a single feature (the first-slice foundation is done; futur
 
 Smaller is better. The first-slice build was deliberately monolithic; from here every feature should be its own session/branch so it can be reviewed, parallelized, and reverted in isolation.
 
+## Review protocol for PRD builds (from PRD 40 on)
+
+Dan assigned review of PRD build PRs to the **Mac mini Claude session** (2026-11-28). Building sessions don't review their own work. To hand off:
+
+1. **One PR per slice in the [build sequence](prds/00-master-plan.md#build-sequence-for-prds-4044-agreed-2026-11-28)**, titled `PRD <nn> s<slice>: <what>` (e.g. `PRD 44: strong sign-in`, `PRD 42 s1: encrypted vault`). Keep it a **draft** while working.
+2. **Mark it ready (`gh pr ready`) when you want a review.** Ready means: `tsc`, `eslint` and `next build` pass; the PRD's Implementation section is updated; the PR body has **verification evidence** (negative-suite output, eval GATE result, the walk you did) and lists any migrations, plus whether each one has been applied to prod.
+3. **The reviewer posts a review** (always a GitHub "comment" review, since everything runs under one account) headed `Review of <sha>`, ending in **Good to merge** or **Changes requested**, with inline comments for specifics.
+4. **Address feedback by pushing to the same branch** and replying under each point. A new commit on a ready PR triggers a re-review automatically.
+5. **Dan merges.** The reviewer never merges, and never applies migrations to prod.
+
+What the reviewer checks:
+- PRD conformance, including scope creep and missed requirements;
+- the build sequence and single-owner rules (e.g. strong-session code only from 44);
+- RLS, plus an independent negative suite for any migration;
+- secrets and personal data (the repo is public);
+- the copy/casing rules in this file;
+- tests and evals;
+- for 42/43/40-s4: the security hardening decisions in those PRDs.
+
 ## Bugs (separate from PRDs)
 
 Defects in shipped behavior go in [bugs/](bugs/README.md), not `prds/`. Each one is a `bugs/B###-slug.md` file copied from [bugs/TEMPLATE.md](bugs/TEMPLATE.md), with a severity from S1 to S4, and is listed in the index table in `bugs/README.md`. Reproduce the bug and record its root cause before fixing it, on a `fix/B###-slug` branch with one bug per branch. Verify the fix on prod, then flip the status to ✅ in both the bug file and the index. If you hit a bug outside your current scope, file it rather than fixing it on the side. The repo is public, so keep emails and personal data out of bug files.
