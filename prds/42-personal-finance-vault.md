@@ -52,10 +52,17 @@ Dan: "I'm more worried about compromised access to financial data." So this PRD 
 ### 1. Two-factor required, enforced by the database (vs. a compromised email inbox)
 
 The site signs people in with an emailed link, so **whoever controls a member's inbox controls their session**. That's the most likely compromise.
-- Finance access requires a **second factor**: Supabase Auth MFA, an authenticator app (TOTP); passkeys if Supabase supports them as an MFA factor at build time.
-- **Enforced in RLS, not just the UI**: every finance table and the `personal` bucket's storage policies require `(auth.jwt() ->> 'aal') = 'aal2'`. A session that hasn't completed the second factor gets zero rows, even through a page bug or a direct API call.
+- Finance access requires a **strong sign-in**. Dan wants **passkeys if at all possible** (2026-11-28).
+  - **Supabase status, checked 2026-11-28:** passkeys shipped as a **beta first-factor sign-in** on 2026-05-28. They're experimental in supabase-js (`registerPasskey()` / `signInWithPasskey()`, opt-in via `auth: { experimental: { passkey: true } }`, v2.105+; **the repo is already on 2.106.1**). Supabase's MFA docs list only TOTP and phone as second factors. WebAuthn-as-MFA exists only as experimental SDK work, and the docs don't say what `aal`/`amr` a passkey sign-in yields.
+  - **Design:**
+    - **Passkey is the preferred way to unlock finances.** Members can register a passkey (Face ID / Touch ID / phone) from their account page, which also gives the whole site a phishing-resistant alternative to email links.
+    - The **TOTP authenticator app is the fallback**, for devices without passkeys and for recovery.
+    - RLS checks a single helper, `is_strong_session()`: true when `aal = 'aal2'` (TOTP completed) **or** the JWT `amr` records a passkey sign-in. A passkey proves device possession plus biometric/PIN, so it meets the bar on its own.
+    - **First build step:** sign in with a passkey on a preview, read the issued JWT, and pin the exact `amr` method name (or confirm passkey sign-in yields `aal2`) before writing policies.
+    - **Beta risk:** if Supabase changes the passkey API, TOTP keeps working, so nobody is locked out. Re-check status when building.
+- **Enforced in RLS, not just the UI**: every finance table and the `personal` bucket's storage policies require `is_strong_session()` (aal2, or a passkey sign-in). A session that hasn't completed the second factor gets zero rows, even through a page bug or a direct API call.
 - **First visit** walks the owner through enrolling (QR code, then a 6-digit check), older-user bar, with recovery codes shown once. **Losing the factor:** a site admin can reset a user's MFA enrollment (`auth.mfa` admin API, audited), but resetting **does not grant the admin any access**. They still can't read the vault.
-- **Re-verify after 15 minutes idle** on finance pages (an app-level idle timer that calls the MFA challenge). Optionally RLS also checks the TOTP timestamp in the JWT `amr` claim against a freshness window, e.g. 12 hours. Decide during build after testing how `amr` behaves across token refreshes.
+- **Re-verify after 15 minutes idle** on finance pages (an app-level idle timer that re-prompts the passkey or the TOTP challenge). Optionally RLS also checks the TOTP timestamp in the JWT `amr` claim against a freshness window, e.g. 12 hours. Decide during build after testing how `amr` behaves across token refreshes.
 
 ### 2. App-layer envelope encryption (vs. anyone with database-level access)
 
@@ -68,7 +75,7 @@ RLS stops site users. It doesn't stop **database-level access**: the Supabase da
 - **Statements:** amounts, names and notes are stored as AES-GCM ciphertext columns. Totals and charts are computed in the server action after decryption. That's no loss at a family's row counts, though SQL can't aggregate them.
 - **What it buys:** someone needs **both** the database **and** Vercel's production env to read anything. A database dump, a backup, a stolen CLI login or this Mac being compromised yields ciphertext.
 - **What it doesn't:** a fully compromised Vercel production deployment can still decrypt (it has the KEK). Only a passphrase only the owner knows would close that, at the cost of AI features and recoverability. Not chosen. The door stays open, because the per-document DEK can later be wrapped by a user-derived key as well.
-- **Server-side AI reading** (43 slice 4) unwraps in memory per request. Plaintext is never persisted, logged or cached.
+- **No site-side AI reads finances** (Dan, 2026-11-28: people use their own personal agent). Agent tools (43 slice 4) unwrap in memory per request to return data. Plaintext is never persisted, logged or cached.
 - Object paths stay UUIDs with no real names (PRD 40 convention). File names are encrypted too.
 - **Rotation:** a script re-wraps DEKs under a new KEK version. A runbook ships with slice 1.
 
@@ -110,7 +117,7 @@ RLS stops site users. It doesn't stop **database-level access**: the Supabase da
    - A plain-words privacy note at the top: "Only you can see this page's contents. People you share with can view, not change. The site's operator can technically access the database (here's what that means)."
    - MFA enrollment and challenge flow, aal2 in every policy, envelope encryption (browser WebCrypto + server KEK), notifications, finance-page CSP.
    - **Negative suite before anyone uploads anything real**, plus: an aal1 session (owner without the second factor) reads zero rows; storage objects are ciphertext when downloaded directly; a database-level read shows no plaintext names or amounts.
-2. **Slice 2: statements.** Balance-sheet and income & expenses editors (simple rows, add/edit/delete, revisions logged). Summary cards for net worth, total assets and liabilities, and income minus expenses for the period. A net-worth-over-time chart from `as_of` snapshots (Recharts or shadcn charts; PRD 08 planned the same dependency, so pick once). An optional "import from spreadsheet" action that reads a CSV/XLSX the owner already uploaded and **proposes** rows for approval (the AI-proposes, human-confirms pattern) is a stretch goal, only if Dad's files make it worthwhile.
+2. **Slice 2: statements.** Balance-sheet and income & expenses editors (simple rows, add/edit/delete, revisions logged). Summary cards for net worth, total assets and liabilities, and income minus expenses for the period. A net-worth-over-time chart from `as_of` snapshots (Recharts or shadcn charts; PRD 08 planned the same dependency, so pick once). An optional **non-AI** CSV import (column mapping, preview, confirm) is a stretch goal. Per Dan (2026-11-28), no site-side AI touches finances; anyone who wants AI help filling statements uses their own agent through 43's write tools.
 
 ## Verification recipe
 

@@ -87,14 +87,16 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 - `get_net_worth`: current totals plus a trend from balance-sheet snapshots.
 - `get_balance_sheet` / `get_income_statement`: line items for a period.
 - `list_finance_documents`: names, sections and dates. Opening a document goes through an audited signed-URL step.
-- `ask_finance_question`: answers grounded in the caller's statements and approved document text, with citations.
+- `get_finance_document_text`: the decrypted page text of one document, for the agent to reason over. This is the "whole document" step: its own audit row and a destructive-style confirmation.
+
+**No `ask_finance_question` tool and no site-side finance agent** (Dan, 2026-11-28). The connector serves data; **the user's own personal agent does the reasoning.** That keeps the site out of the LLM path for finance data (no prompts with figures leaving our server, nothing to log by accident) and avoids building a second agent. Anyone who wants to ask questions about their finances connects their agent.
 - *Writes:* `add_balance_sheet_item` / `update_item` (two-step, revision-logged).
 
 **Finance opt-in per agent (decided by Dan, 2026-11-28).** Parity still holds: an agent *can* have its user's finance access. But that's a separate, **unticked-by-default choice on the consent screen** ("Also let Muse see my finances"), and it can be changed later on the Connected Agents page. The user decides per agent; we don't cap it.
-- Stored as `agent_finance_access` (owner, `client_id`, granted_at), owner-managed. **Creating it requires an `aal2` session**, so ticking it requires the owner's second factor (PRD 42 §1).
+- Stored as `agent_finance_access` (owner, `client_id`, granted_at), owner-managed. **Creating it requires a strong session** (`is_strong_session()`: passkey or TOTP, PRD 42 §1).
 - **Enforced in RLS**: PRD 42's `can_read_personal_finance()` admits an agent token (one carrying `client_id`) only when a matching `agent_finance_access` row exists. A per-call MFA step-up is impossible for an agent, so the opt-in, made at aal2, stands in for it. **Verify during build** what `aal` Supabase's OAuth server puts in issued tokens, and make sure an agent token never satisfies the aal2 branch by accident.
 - **The owner is emailed the first time an agent reads finances**, and agent finance reads appear in PRD 42's weekly digest.
-- **Summaries by default**: finance tools return figures and summaries. Fetching a whole document is a separate tool (`get_finance_document`) with its own audit row and a destructive-style confirmation prompt.
+- **Summaries by default**: finance tools return figures and summaries. Fetching a whole document is a separate tool (`get_finance_document_text`) with its own audit row and a destructive-style confirmation prompt.
 - Every finance tool call is audited in PRD 42's event log as well as here.
 
 ## Audit and control

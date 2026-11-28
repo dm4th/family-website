@@ -202,7 +202,7 @@ evals/trust-note/                     # handwriting OCR eval (required before sl
 ## Slice 4 — two-factor for the vault (decided by Dan, 2026-11-28)
 
 The same protection as [42](42-personal-finance-vault.md) §1, applied here: trust documents are equally sensitive, and an emailed sign-in link makes the inbox the key.
-- A migration adds `(auth.jwt() ->> 'aal') = 'aal2'` to every read path: `trust_documents`, `trust_document_pages`, `trust_annotations`, `trust_document_access` reads, `can_read_trust_object()` (storage), and the manager-only writes.
+- A migration adds 42's `is_strong_session()` (passkey sign-in, or TOTP aal2) to every read path: `trust_documents`, `trust_document_pages`, `trust_annotations`, `trust_document_access` reads, `can_read_trust_object()` (storage), and the manager-only writes.
 - **Agent tokens ([43](43-agent-connector.md))** need their own rule: trust reads by an agent require an explicit per-agent opt-in, the same shape as 43's finance opt-in. Otherwise an agent token can never satisfy aal2 and is silently locked out. Decide during the build whether trust gets its own consent checkbox or shares the finance one. Recommendation: its own, unticked.
 - **Rollout order matters, because the vault is live**: ship the MFA enrollment flow first, have both managers (Dad, Dan) enroll, and then apply the aal2 migration. Otherwise the managers lock themselves out. Granted guests (adviser, accountant) must enroll before their next visit, and the page explains why.
 - Re-run the negative suite with an aal1 session (must see nothing) and an aal2 session (unchanged behavior).
