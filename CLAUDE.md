@@ -9,7 +9,7 @@
 
 If you're picking up a single feature (the first-slice foundation is done; future work is small parallel slices):
 
-1. **Read [prds/00-master-plan.md](prds/00-master-plan.md)** — start at the "Starting a new session" + "Active queue" sections. Pick a PRD that's status 🟢 or 🚧.
+1. **Read [prds/00-master-plan.md](prds/00-master-plan.md)**, starting at "Starting a new session". **The [Build sequence for PRDs 40–44](prds/00-master-plan.md#build-sequence-for-prds-4044-agreed-2026-11-28) is the priority queue.** Take the first ⬜ line whose needs are met, and claim it with a draft PR as described there. **If no line is pickable** (a predecessor isn't merged, or an owner action isn't ticked), **stop and tell Dan what's blocking.** Don't fall back to another 🟢 PRD from the Active queue or the review queue unless Dan names it.
 2. **Read that PRD top-to-bottom.** Each unshipped one has Onboarding / Pre-flight decisions / Likely file layout / Verification recipe to bootstrap you.
 3. **Don't reinvent shared infrastructure.** The master plan's "Foundation that's already built" section is the inventory — reuse `PhotoUpload`, `recordRevision()`, `canManageProperty()`, `withSignedUrls()`, `Markdown`, etc.
 4. **Branch + ship + update.** When you're done, update the PRD's Implementation section (key files, decisions, follow-ups) and flip status to ✅ in both the PRD header and the master-plan chunk table.
