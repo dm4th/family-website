@@ -1,7 +1,7 @@
 # 42 — Personal Finance Vault ("My Finances")
 
 **Phase**: 3 (Advisory) · **Depends on**: [44 — Strong Sign-In](44-strong-sign-in.md) (must ship first); [40](40-trust-document-vault.md) (reuses its storage, audit and grant patterns); slice 3 reuses [40](40-trust-document-vault.md) slice 5's import-proposal module. **Owner action before slice 1:** add `FINANCE_KEK` to Vercel **Production only**.
-**Status**: 📝 **draft, approved in principle by Dan in review on 2026-11-28** ("overall this looks good").
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order ("overall this looks good").
 
 **Build order (from the review):** [40](40-trust-document-vault.md) is **already built**: all three slices are live, and only human-paced steps remain (the handwriting eval corpus, Dad's first Dropbox drag). [08](08-financial-dashboard.md) is still **blocked on its scoping conversation** with Dad (what trust data belongs in-app). This PRD doesn't depend on 08, so the recommended order is **42 → 08**. Run 08's scoping conversation alongside 42, because Dad's balance sheet and the trust dashboard may want to link.
 **Parallel-safe with**: most PRDs. It adds new tables, a new bucket and a new `/advisory/my-finances` route, and touches nothing existing except nav. It does **not** change PRD 40's trust tables.
