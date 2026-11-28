@@ -19,23 +19,32 @@ Two requirements shape the design (Dan, 2026-11-28):
 
 | Option | Verdict | Why |
 |---|---|---|
-| **YouTube, unlisted, on a family Brand Account channel** (recommended) | ✅ | Free and unlimited, with real streaming (adaptive quality, works on every device), phone upload from the YouTube app, and **auto-generated captions**, which are our transcript source. The site stores just a video ID plus our own metadata, so the schema is tiny. It also **removes the Supabase Pro upgrade** that the first draft needed for file sizes. |
+| **YouTube, unlisted, on a family Brand Account channel** (recommended) | ✅ | Free and unlimited, with real streaming (adaptive quality, works on every device), **upload through our own site via the API**, and **auto-generated captions**, which are our transcript source. The site stores just a video ID plus our own metadata, so the schema is tiny. It also **removes the Supabase Pro upgrade** that the first draft needed for file sizes. |
 | YouTube **private** channel | ❌ | Private videos can only be shared with specific invited Google accounts, and **don't play embedded** for anyone not signed in as one of them. So most family members and guests couldn't watch on the site. **Unlisted** is the workable "private-ish" setting: not searchable or listed, viewable by anyone with the link. Dan's call (2026-11-28): how-to videos aren't sensitive, so unlisted is acceptable. |
 | Google Drive | ❌ | Embeds need "anyone with the link" sharing anyway. Playback is a preview player rather than real streaming, there's no dependable caption source, and Drive integration on this site is already stuck behind a Google Cloud console change (PRD 38). |
 | Google Photos | ❌ | Since the 2025 API changes, apps can only read media they created or that the user picks per session (the Picker, PRD 05). There are no stable embeddable video URLs and no captions. |
 | Supabase Storage (first draft) | ❌ for now | Needs the $25/mo Pro plan for file sizes, and we'd have to build transcripts ourselves. Revisit only if a video ever needs to be truly private. |
 
-**Channel setup (once, by Dan):**
+**Channel setup (once, by Dan):** create the channel, then authorize the site's Google Cloud app as the channel (see Google's requirements below).
 - Create a **Brand Account** channel ("Mathieson Family"), with Dan as owner and Dad as manager, so either can upload and it isn't tied to one person's account.
 - Default upload visibility: **Unlisted**, with embedding allowed.
 
-## How a video gets on the site
+## How a video gets on the site (upload through the site)
 
-1. Dad films the clip and uploads it **with the YouTube app** to the family channel as Unlisted. That's the upload experience phones are best at, with resumable uploads and no work for us.
-2. On the property page he taps **Add a How-To Video**, pastes the YouTube link, and adds a title.
-3. The site stores the row and embeds the player straight away.
+Dan wants Dad to upload **through the site** (2026-11-28). That's feasible without a Google audit:
 
-*Why not upload through the site?* The YouTube Data API locks videos uploaded by an **unverified** API project to private until Google audits the project. That's a real process for one family's handful of clips. If Dan wants it later, apply for the audit then.
+1. On the property page Dad taps **Add a How-To Video**, picks or records the clip, and types a title.
+2. A server action uses the **family channel's** OAuth token to open a **YouTube resumable upload session**: `videos.insert` with `uploadType=resumable`, metadata title/description, `privacyStatus: unlisted`, `selfDeclaredMadeForKids: false`, and embedding allowed. It hands the browser only the one-time **session URI**. The channel token never leaves the server.
+3. The **browser uploads the file straight to YouTube** in resumable chunks (256 KB multiples) with a progress bar. A dropped connection resumes from the last byte (`Content-Range: bytes */N` status check). Nothing streams through Vercel, so the 4.5 MB function body limit doesn't apply.
+4. On completion the site records the `youtube_id`. The page shows "Processing on YouTube…" until the video is playable (poll `videos.list` `status`/`processingDetails`), then embeds it.
+
+Pasting an existing YouTube link stays as a second option, for clips already on the channel.
+
+**Google's requirements, checked 2026-11-28:**
+- **No audit at our scale.** The YouTube API Services audit (an application form with privacy policy, terms, a screencast of the upload flow, demo login and per-endpoint quota justification; Google publishes no timeline) is required only to get **more than the default quota**. The default is far beyond a family's needs: the current `videos.insert` docs list a separate upload quota of **100 uploads/day**.
+- **Unverified-project uploads:** older docs said uploads from unverified API projects (created after July 2020) were locked to **private**. The **current** `videos.insert` reference says they are **"not restricted to private viewing mode."** Treat the current page as authoritative, but **make the first build step a real test upload** to an unlisted video, viewed from a signed-out browser. If it comes back locked private, file the audit form then. Until it's approved, the paste-a-link path is the fallback.
+- **OAuth app:** a Google Cloud project with the YouTube Data API enabled. Its OAuth consent screen is **External, published to "In production" but unverified**. Only one Google account ever authorizes it (the Brand channel's owner, once), so the "unverified app" warning appears just that one time. Don't leave it in **Testing** mode: Testing-mode refresh tokens for these scopes expire after 7 days. Scopes: `youtube.upload` (uploads) plus `youtube.force-ssl` (caption download and processing status). The second grants channel management, so the refresh token is **one standing credential**: kept server-only (Vercel env), tied to the Brand channel and never to Dan's personal account, with revocation steps written down. Videos here aren't sensitive (Dan, 2026-11-28), so this is acceptable. It's still the one exception to the site's "no standing third-party credentials" posture, so record it as such.
+- **Verify during build:** that YouTube's upload endpoint answers **CORS** for a browser `PUT` to the session URI when the session was opened server-side with our `Origin` (Google's upload infrastructure supports this for Drive, and YouTube's JS sample uses CORS uploads). If not, fall back to the browser running the whole resumable flow with a short-lived access token minted by the server. That's still no long-lived secret in the browser.
 
 ## Transcript → summary → agent-ready (the core of this PRD)
 
@@ -86,9 +95,11 @@ PRD-26 active-only restrictive policies are added from day one. There's **no new
 ## Build slices
 
 1. **Slice 1: videos on property pages.**
+   - **First step: the test upload** (unlisted, checked signed-out, plus the CORS check) before building UI.
+   - Site upload: server-opened resumable session, direct browser-to-YouTube chunked upload, progress and resume, processing status.
    - Migration and RLS.
    - A **How-To Videos** section on `/properties/[slug]`: thumbnail grid and an inline privacy-enhanced embed.
-   - The **Add a How-To Video** flow: paste a link (any YouTube URL form, normalized to an ID), title, description.
+   - The **Add a How-To Video** flow: upload a file (primary) or paste an existing YouTube link (any URL form, normalized to an ID), then title and description.
    - Reorder, edit and remove.
    - A manual transcript paste box.
    - Older-user bar (PRD 29).
@@ -102,12 +113,12 @@ PRD-26 active-only restrictive policies are added from day one. There's **no new
 ## Verification recipe
 
 - **Negative suite:** a guest without a grant for property B can't read B's videos; a deactivated member reads nothing; a member can't delete someone else's video unless they're a property admin.
-- **Real walk:** Dad uploads from his phone with the YouTube app, pastes the link, and the video plays on iPhone, Android and desktop. The transcript arrives, the proposed summary is reviewed and approved, and it appears under the player.
+- **Real walk:** Dad records on his phone and uploads **through the site** over cellular. Kill the connection mid-upload and confirm it resumes. Confirm the video is unlisted and plays signed-out, and the video plays on iPhone, Android and desktop. The transcript arrives, the proposed summary is reviewed and approved, and it appears under the player.
 - `tsc`, `eslint` and `next build` must all pass.
 
 ## Out of scope
 
-Uploading through the site, truly private video, editing or trimming, comments, and long-form family films (Legacy, [11](11-family-legacy.md)).
+Truly private video, editing or trimming, comments, and long-form family films (Legacy, [11](11-family-legacy.md)).
 
 ## Open follow-ups
 
