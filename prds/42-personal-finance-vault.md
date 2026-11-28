@@ -37,7 +37,7 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
 | Decision | Recommendation | Notes |
 |---|---|---|
 | **Who can read** | **Owner only by default**, plus explicit per-person shares the owner creates. **No `is_admin()` or `is_trust_manager()` bypass anywhere.** | Stricter than PRD 40, where managers read everything. Policies key off `owner_id = auth.uid()` or a `personal_finance_shares` row. |
-| **The honest limit: operators** | **State it in the UI and to Dad, plainly.** RLS stops every *site user*. It does not stop whoever *operates the database*: the Supabase project owner (Dan), anything using the database owner role (the Supabase CLI and dashboard), and a Claude session with that CLI access. | This is the same limit PRD 40 names. If Dad needs privacy even from Dan-as-operator, the answer is **app-layer encryption with a key only Dad holds** (a passphrase, encrypted in the browser). That's a real cost: no AI reading, no server-side search, and a lost passphrase means lost data. **Recommend: not in v1**, and keep the door open (UUID storage paths, no real names in object keys, same as PRD 40). Confirm with Dad that "locked from other family members" is the bar, not "locked from the site's operator". |
+| **The honest limit: operators** | **State it in the UI and to Dad, plainly.** RLS stops every *site user*. It does not stop whoever *operates the database*: the Supabase project owner (Dan), anything using the database owner role (the Supabase CLI and dashboard), and a Claude session with that CLI access. | This is the same limit PRD 40 names. If Dad needs privacy even from Dan-as-operator, the answer is **app-layer encryption with a key only Dad holds** (a passphrase, encrypted in the browser). That's a real cost: no AI reading, no server-side search, and a lost passphrase means lost data. **Decided 2026-11-28: server-held envelope encryption in slice 1** (see Security hardening §2), so database-level access alone (Dan, the CLI, backups) yields ciphertext. A user-held passphrase is still not chosen (it would lose AI and recovery), and the door stays open. |
 | **What it holds (v1)** | **Documents + two simple structured statements.** Documents in four fixed sections: **Estate plan**, **Income**, **Expenses**, **Balance sheet**, plus *Other*. Structured: a **balance sheet** (line items: name, kind asset/liability, category, value, as-of date) and an **income & expenses** summary (line items per period: name, kind, category, amount, period). | Dad works in wealth management and will have spreadsheets. v1 accepts the files as they are. The structured statements are for the at-a-glance view (net worth, income minus expenses, trend). **Not** budgeting software, bank sync or transaction import (out of scope). |
 | **Sections: fixed or inferred?** | **Fixed four + Other** | These are the sections Dad named. PRD 40's inferred taxonomy fit a large unknown corpus. This is a small, known one. |
 | **Sharing** | Owner shares **a whole section** (e.g. Estate plan) or **everything**, read-only, with a named member **or guest**. Revocable. | Section-level, not per-document, so there's less to manage. Guests are included so an outside accountant (a guest account via the PRD 24/39 invite flow) can be shared with. Shared readers never write. |
@@ -45,13 +45,60 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
 | **AI access** | **Through [43](43-agent-connector.md) slice 4, after this ships.** | Agents have exactly the user's permissions (Dan, 2026-11-28): an owner's agent sees the owner's vault, and a grantee's agent sees only what was shared. Every finance tool call is audited here and in 43's log. No service-role key. |
 | **Owner leaves / passes away** | **Rows stay owned; nothing auto-transfers.** Deactivation keeps the data but locks everyone out (active-only restrictive policies). | The estate-plan nature makes this matter. Succession (e.g. "on deactivation, share Estate plan with X") is a real need, but it's Dad's and the lawyer's call, not a v1 build. Listed in follow-ups. |
 
+## Security hardening (decided by Dan, 2026-11-28)
+
+Dan: "I'm more worried about compromised access to financial data." So this PRD carries four protections beyond PRD 40's model, each aimed at a specific way in:
+
+### 1. Two-factor required, enforced by the database (vs. a compromised email inbox)
+
+The site signs people in with an emailed link, so **whoever controls a member's inbox controls their session**. That's the most likely compromise.
+- Finance access requires a **second factor**: Supabase Auth MFA, an authenticator app (TOTP); passkeys if Supabase supports them as an MFA factor at build time.
+- **Enforced in RLS, not just the UI**: every finance table and the `personal` bucket's storage policies require `(auth.jwt() ->> 'aal') = 'aal2'`. A session that hasn't completed the second factor gets zero rows, even through a page bug or a direct API call.
+- **First visit** walks the owner through enrolling (QR code, then a 6-digit check), older-user bar, with recovery codes shown once. **Losing the factor:** a site admin can reset a user's MFA enrollment (`auth.mfa` admin API, audited), but resetting **does not grant the admin any access**. They still can't read the vault.
+- **Re-verify after 15 minutes idle** on finance pages (an app-level idle timer that calls the MFA challenge). Optionally RLS also checks the TOTP timestamp in the JWT `amr` claim against a freshness window, e.g. 12 hours. Decide during build after testing how `amr` behaves across token refreshes.
+
+### 2. App-layer envelope encryption (vs. anyone with database-level access)
+
+RLS stops site users. It doesn't stop **database-level access**: the Supabase dashboard, the Supabase CLI on any operator machine (including the Mac mini), backups, or a Supabase-side breach. So finance content is encrypted **before** it's stored:
+- **Key hierarchy.** A **master key (KEK)** lives **only in Vercel's Production env** (`FINANCE_KEK`, never Preview or Development, never in the database). Each document and each statement row has its own random **data key (DEK)**, stored only **wrapped** by the KEK, plus a `kek_version` for rotation.
+- **Files keep the direct-to-Storage path** (PRD 05's 4.5 MB lesson):
+  - **Upload:** a server action (aal2-checked) generates a DEK and returns it to the owner's browser with the upload path. The browser encrypts the file with **WebCrypto AES-256-GCM** (chunked for large files) and uploads **ciphertext** straight to Storage. The server stores the wrapped DEK.
+  - **Open:** the server action (aal2, audited) unwraps the DEK and returns it with a short-lived signed URL. The browser downloads ciphertext and decrypts locally.
+  - Plaintext never sits in Storage, and large files never pass through a Vercel function.
+- **Statements:** amounts, names and notes are stored as AES-GCM ciphertext columns. Totals and charts are computed in the server action after decryption. That's no loss at a family's row counts, though SQL can't aggregate them.
+- **What it buys:** someone needs **both** the database **and** Vercel's production env to read anything. A database dump, a backup, a stolen CLI login or this Mac being compromised yields ciphertext.
+- **What it doesn't:** a fully compromised Vercel production deployment can still decrypt (it has the KEK). Only a passphrase only the owner knows would close that, at the cost of AI features and recoverability. Not chosen. The door stays open, because the per-document DEK can later be wrapped by a user-derived key as well.
+- **Server-side AI reading** (43 slice 4) unwraps in memory per request. Plaintext is never persisted, logged or cached.
+- Object paths stay UUIDs with no real names (PRD 40 convention). File names are encrypted too.
+- **Rotation:** a script re-wraps DEKs under a new KEK version. A runbook ships with slice 1.
+
+### 3. Notifications (vs. silent misuse)
+
+- Email the owner when:
+  - **a share is added or revoked**;
+  - **an agent reads finances for the first time** (43);
+  - **a new device or browser opens the vault**.
+- **Weekly digest** of all finance reads by anyone other than the owner, plus agent reads.
+- **Emails never contain figures or document contents**: "Your finances were viewed by Muse", with a link.
+
+### 4. Leak hygiene
+
+- **No finance content in logs.** Server actions log IDs only. Error reporting scrubs payloads. Prompts and responses for AI features aren't logged.
+- **Minimal new dependencies** on finance routes. Turn on Dependabot alerts. A **Claude Security plugin scan before slice 1 ships**, and again before 43 slice 4.
+- **Strict CSP** on `/advisory/my-finances`: `connect-src` limited to our origin and Supabase. No third-party scripts or embeds on finance pages.
+- Every new share asks the owner to confirm ("Share Estate plan with …? They'll be able to view, not change").
+
+### Operator hygiene (Dan, outside the code)
+
+2-step verification or passkeys on the Supabase, Vercel, GitHub and Google accounts. Review the Supabase organization's members. Sign the Supabase CLI out on machines that don't need it, and keep the Mac mini's intake builders denied access to `~/.supabase` (already the case).
+
 ## Data model (slice 1)
 
-- `personal_finance_documents`: id, `owner_id` (FK → profiles, ON DELETE CASCADE), `section` (enum: estate_plan, income, expenses, balance_sheet, other), name, `storage_path` (UUID path in the private **`personal`** bucket), mime_type, size_bytes, `replaces_id`, timestamps.
+- `personal_finance_documents`: id, `owner_id` (FK → profiles, ON DELETE CASCADE), `section` (enum: estate_plan, income, expenses, balance_sheet, other), `name_ciphertext`, `wrapped_dek`, `kek_version`, `storage_path` (UUID path in the private **`personal`** bucket), mime_type, size_bytes, `replaces_id`, timestamps.
 - `personal_finance_shares`: owner_id, `grantee_id`, `section` (nullable, where null means everything), created_at. Unique on (owner, grantee, section).
 - `personal_finance_events`: append-only (insert + owner-select policies only).
 - *(slice 2)* `personal_finance_items`: owner_id, `statement` (balance_sheet / income_expenses), kind, category, name, amount (numeric), `as_of` / `period_start`/`period_end`, notes, timestamps. Edits through `recordRevision()`.
-- A `can_read_personal_finance(owner, section)` definer function used by table and storage policies. It's true for the owner, or for an active grantee with a matching share. PRD-26 active-only restrictive policies go on every table and the bucket.
+- A `can_read_personal_finance(owner, section)` definer function used by table and storage policies. It's true for the owner, or for an active grantee with a matching share, **and only when the session is `aal2`** (or, for an agent token, when the owner has opted that agent in; see 43). PRD-26 active-only restrictive policies go on every table and the bucket.
 
 ## Build slices
 
@@ -61,7 +108,8 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
    - Document list per section, audited 5-minute open, replace, delete, and a share panel (add or revoke by person, per section or everything).
    - An activity list for the owner.
    - A plain-words privacy note at the top: "Only you can see this page's contents. People you share with can view, not change. The site's operator can technically access the database (here's what that means)."
-   - **Negative suite before anyone uploads anything real.**
+   - MFA enrollment and challenge flow, aal2 in every policy, envelope encryption (browser WebCrypto + server KEK), notifications, finance-page CSP.
+   - **Negative suite before anyone uploads anything real**, plus: an aal1 session (owner without the second factor) reads zero rows; storage objects are ciphertext when downloaded directly; a database-level read shows no plaintext names or amounts.
 2. **Slice 2: statements.** Balance-sheet and income & expenses editors (simple rows, add/edit/delete, revisions logged). Summary cards for net worth, total assets and liabilities, and income minus expenses for the period. A net-worth-over-time chart from `as_of` snapshots (Recharts or shadcn charts; PRD 08 planned the same dependency, so pick once). An optional "import from spreadsheet" action that reads a CSV/XLSX the owner already uploaded and **proposes** rows for approval (the AI-proposes, human-confirms pattern) is a stretch goal, only if Dad's files make it worthwhile.
 
 ## Verification recipe
@@ -78,7 +126,7 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
 - Direct storage-path probing: denied.
 - Audit log: update/delete touch 0 rows.
 
-Then a real walk with Dad's first non-sensitive document. `tsc`, `eslint` and `next build` must all pass.
+Then a Claude Security plugin scan, and a real walk with Dad's first non-sensitive document. `tsc`, `eslint` and `next build` must all pass.
 
 ## Likely file layout
 
@@ -91,10 +139,10 @@ src/components/app-shell/nav-config.ts   # "My Finances" under Advisory
 
 ## Out of scope
 
-Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparation, investment performance analytics, editing documents in the browser, AI reading (pending the assistant decision), and app-layer encryption (door kept open).
+Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparation, investment performance analytics, editing documents in the browser, and a user-held passphrase key (door kept open). AI reading comes via 43 slice 4.
 
 ## Open follow-ups
 
-- **Confirm the privacy bar with Dad**: hidden from family members (v1), or also from the site operator (app-layer encryption, with its costs)?
+- ~~Privacy bar vs. the operator~~: decided 2026-11-28, server-held envelope encryption in slice 1. Tell Dad plainly that database access alone no longer reveals anything, and that a fully compromised production deployment still could.
 - **Succession**: what should happen to an owner's estate-plan section when they pass away or are deactivated? Dad and the lawyer decide, then a small follow-up slice.
 - **Overlap with PRD 08**: if Dad's balance sheet includes his trust interest, the two may later want a link. Not before both exist.

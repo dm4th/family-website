@@ -46,7 +46,7 @@ Trust-document opens through an agent go through PRD 40's existing audited path 
   - Protected-resource metadata at `/.well-known/oauth-protected-resource`.
 - **Authorization server = Supabase Auth's OAuth 2.1 server** (beta, no extra cost):
   - Access tokens are ordinary Supabase user JWTs, so **existing RLS applies unchanged**, which delivers the parity principle with no extra code. Each token carries `client_id` for the audit log.
-  - We host the **consent page** (`/oauth/consent`, Advisory styling, older-user bar): "Muse wants to act as you on the Mathieson Family site. It will be able to do what you can do."
+  - We host the **consent page** (`/oauth/consent`, Advisory styling, older-user bar): "Muse wants to act as you on the Mathieson Family site. It will be able to do what you can do." Plus an unticked **"Also let Muse see my finances"** box (requires the second factor; see Finance tooling scope).
   - Dynamic client registration (Supabase has no Client ID Metadata Documents yet).
   - A Custom Access Token Hook sets `aud` for connector clients, and the server requires it, so tokens minted for other apps can't be replayed here.
 - **Tools reuse the site's own logic.** Each tool builds a Supabase client from the caller's bearer JWT and calls the same queries and authorization helpers the pages use (`canManageProperty()`, `requireAdmin()`, …). Shared logic is factored out of `actions.ts` where needed, never reimplemented.
@@ -90,7 +90,12 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 - `ask_finance_question`: answers grounded in the caller's statements and approved document text, with citations.
 - *Writes:* `add_balance_sheet_item` / `update_item` (two-step, revision-logged).
 
-Because finance data is the most sensitive data an agent touches, the consent page states plainly that the agent will see finances, and every finance tool call is audited in PRD 42's own event log as well as here.
+**Finance opt-in per agent (decided by Dan, 2026-11-28).** Parity still holds: an agent *can* have its user's finance access. But that's a separate, **unticked-by-default choice on the consent screen** ("Also let Muse see my finances"), and it can be changed later on the Connected Agents page. The user decides per agent; we don't cap it.
+- Stored as `agent_finance_access` (owner, `client_id`, granted_at), owner-managed. **Creating it requires an `aal2` session**, so ticking it requires the owner's second factor (PRD 42 §1).
+- **Enforced in RLS**: PRD 42's `can_read_personal_finance()` admits an agent token (one carrying `client_id`) only when a matching `agent_finance_access` row exists. A per-call MFA step-up is impossible for an agent, so the opt-in, made at aal2, stands in for it. **Verify during build** what `aal` Supabase's OAuth server puts in issued tokens, and make sure an agent token never satisfies the aal2 branch by accident.
+- **The owner is emailed the first time an agent reads finances**, and agent finance reads appear in PRD 42's weekly digest.
+- **Summaries by default**: finance tools return figures and summaries. Fetching a whole document is a separate tool (`get_finance_document`) with its own audit row and a destructive-style confirmation prompt.
+- Every finance tool call is audited in PRD 42's event log as well as here.
 
 ## Audit and control
 
@@ -118,6 +123,7 @@ Because finance data is the most sensitive data an agent touches, the consent pa
 | One connector | ✅ Dan, 2026-11-28 (pending any objection to the reasoning above) |
 | No personal access tokens; Muse via OAuth, then the Meta program | ✅ Dan, 2026-11-28 |
 | Guests can connect, with the scoped property and calendar reads above | ✅ Dan, 2026-11-28 |
+| Finance access is a separate per-agent opt-in at consent (aal2), enforced in RLS, with first-read email | ✅ Dan, 2026-11-28 |
 | Supabase OAuth server (beta) | Recommended. If it breaks, pause the connector rather than add a service key. |
 | Guest property reviews | **Separate small PRD (44)** if wanted. It's a new site feature (table, UI, moderation) before it's a tool. See below. |
 

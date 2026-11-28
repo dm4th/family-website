@@ -1,7 +1,7 @@
 # 40 — Trust Document Vault & Security Foundation
 
 **Phase**: 3 (Advisory) · **Depends on**: nothing to build; **unblocks** [07 — Trust-doc RAG](07-trust-doc-rag.md) and (partially) [08 — Financial dashboard](08-financial-dashboard.md)
-**Status**: 🚧 **slices 1 + 2 ✅ live on prod** (slice 1: the vault, PR #52; slice 2: inferred taxonomy, PR #53 merged `604d5e1` 2026-08-30 — reviewed, eval GATE PASS, migration `20260831000001` applied and verified on prod). Cleared for Dad's first real Dropbox drag; the first real Organize press follows it (the on-prod Organize walk needs a non-empty register). **Slice 3 (notebook intake) ✅ merged + migration live on prod 2026-08-30** (PR #54 merged `9be0a66`; migration `20260831000002` applied and verified; reviewer's 10-check RLS suite passed). **All build work on this PRD is done.** Remaining, all human-paced: (1) the handwriting eval — THE SHIP GATE — needs the family-photographed 7-page corpus (`evals/trust-note/README.md`, ideally two pages in Dad's hand) and a GATE PASS before the flow reads the real notebook; (2) Dad's Dropbox drag + first Organize press; (3) the on-prod notebook walk with one real non-sensitive page. See Implementation below.
+**Status**: 🚧 **slices 1 + 2 ✅ live on prod** (slice 1: the vault, PR #52; slice 2: inferred taxonomy, PR #53 merged `604d5e1` 2026-08-30 — reviewed, eval GATE PASS, migration `20260831000001` applied and verified on prod). Cleared for Dad's first real Dropbox drag; the first real Organize press follows it (the on-prod Organize walk needs a non-empty register). **Slice 3 (notebook intake) ✅ merged + migration live on prod 2026-08-30** (PR #54 merged `9be0a66`; migration `20260831000002` applied and verified; reviewer's 10-check RLS suite passed). **Slices 1–3 are built. Slice 4 (two-factor, decided 2026-11-28) is pending; see below.** Remaining, all human-paced: (1) the handwriting eval — THE SHIP GATE — needs the family-photographed 7-page corpus (`evals/trust-note/README.md`, ideally two pages in Dad's hand) and a GATE PASS before the flow reads the real notebook; (2) Dad's Dropbox drag + first Organize press; (3) the on-prod notebook walk with one real non-sensitive page. See Implementation below.
 **Parallel-safe with**: most feature PRDs (new bucket, new tables, new `/advisory` routes; touches no existing surface except nav).
 
 ---
@@ -198,6 +198,15 @@ evals/trust-note/                     # handwriting OCR eval (required before sl
 1. `supabase db push` — applies `20260831000002_trust_annotations.sql`.
 2. **Produce the eval corpus** (handwrite + photograph the six fixture texts per `evals/trust-note/README.md`; at least two pages in Dad's hand ideally) and run: `TRUST_NOTE_CORPUS=/path npx tsx --env-file=.env.local evals/trust-note/eval.mts` — must gate PASS; record the dated results file. **The notebook flow is not cleared for the real notebook before this.**
 3. On-prod walk with one real (non-sensitive) notebook page: read → review → approve one point with a mapping → deny one → re-read the page and confirm judged points stay judged → audit rows for all of it → forged `scan_read`/`annotation_approved` inserts by a granted guest fail at RLS.
+
+## Slice 4 — two-factor for the vault (decided by Dan, 2026-11-28)
+
+The same protection as [42](42-personal-finance-vault.md) §1, applied here: trust documents are equally sensitive, and an emailed sign-in link makes the inbox the key.
+- A migration adds `(auth.jwt() ->> 'aal') = 'aal2'` to every read path: `trust_documents`, `trust_document_pages`, `trust_annotations`, `trust_document_access` reads, `can_read_trust_object()` (storage), and the manager-only writes.
+- **Agent tokens ([43](43-agent-connector.md))** need their own rule: trust reads by an agent require an explicit per-agent opt-in, the same shape as 43's finance opt-in. Otherwise an agent token can never satisfy aal2 and is silently locked out. Decide during the build whether trust gets its own consent checkbox or shares the finance one. Recommendation: its own, unticked.
+- **Rollout order matters, because the vault is live**: ship the MFA enrollment flow first, have both managers (Dad, Dan) enroll, and then apply the aal2 migration. Otherwise the managers lock themselves out. Granted guests (adviser, accountant) must enroll before their next visit, and the page explains why.
+- Re-run the negative suite with an aal1 session (must see nothing) and an aal2 session (unchanged behavior).
+- Reuse 42's MFA components. Whichever ships first builds them.
 
 ## Open follow-ups
 
