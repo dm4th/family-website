@@ -1,6 +1,6 @@
 # 42 — Personal Finance Vault ("My Finances")
 
-**Phase**: 3 (Advisory) · **Depends on**: [40 — Trust Document Vault](40-trust-document-vault.md) (reuses its storage, audit and grant patterns wholesale)
+**Phase**: 3 (Advisory) · **Depends on**: [44 — Strong Sign-In](44-strong-sign-in.md) (must ship first); [40](40-trust-document-vault.md) (reuses its storage, audit and grant patterns); slice 3 reuses [40](40-trust-document-vault.md) slice 5's import-proposal module. **Owner action before slice 1:** add `FINANCE_KEK` to Vercel **Production only**.
 **Status**: 📝 **draft, approved in principle by Dan in review on 2026-11-28** ("overall this looks good").
 
 **Build order (from the review):** [40](40-trust-document-vault.md) is **already built**: all three slices are live, and only human-paced steps remain (the handwriting eval corpus, Dad's first Dropbox drag). [08](08-financial-dashboard.md) is still **blocked on its scoping conversation** with Dad (what trust data belongs in-app). This PRD doesn't depend on 08, so the recommended order is **42 → 08**. Run 08's scoping conversation alongside 42, because Dad's balance sheet and the trust dashboard may want to link.
@@ -49,28 +49,17 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
 
 Dan: "I'm more worried about compromised access to financial data." So this PRD carries four protections beyond PRD 40's model, each aimed at a specific way in:
 
-### 1. Two-factor required, enforced by the database (vs. a compromised email inbox)
+### 1. Strong session required, enforced by the database (vs. a compromised email inbox)
 
-The site signs people in with an emailed link, so **whoever controls a member's inbox controls their session**. That's the most likely compromise.
-- Finance access requires a **strong sign-in**. Dan wants **passkeys if at all possible** (2026-11-28).
-  - **Supabase status, checked 2026-11-28:** passkeys shipped as a **beta first-factor sign-in** on 2026-05-28. They're experimental in supabase-js (`registerPasskey()` / `signInWithPasskey()`, opt-in via `auth: { experimental: { passkey: true } }`, v2.105+; **the repo is already on 2.106.1**). Supabase's MFA docs list only TOTP and phone as second factors. WebAuthn-as-MFA exists only as experimental SDK work, and the docs don't say what `aal`/`amr` a passkey sign-in yields.
-  - **Design:**
-    - **Passkey is the preferred way to unlock finances.** Members can register a passkey (Face ID / Touch ID / phone) from their account page, which also gives the whole site a phishing-resistant alternative to email links.
-    - The **TOTP authenticator app is the fallback**, for devices without passkeys and for recovery.
-    - RLS checks a single helper, `is_strong_session()`: true when `aal = 'aal2'` (TOTP completed) **or** the JWT `amr` records a passkey sign-in. A passkey proves device possession plus biometric/PIN, so it meets the bar on its own.
-    - **First build step:** sign in with a passkey on a preview, read the issued JWT, and pin the exact `amr` method name (or confirm passkey sign-in yields `aal2`) before writing policies.
-    - **Beta risk:** if Supabase changes the passkey API, TOTP keeps working, so nobody is locked out. Re-check status when building.
-- **Enforced in RLS, not just the UI**: every finance table and the `personal` bucket's storage policies require `is_strong_session()` (aal2, or a passkey sign-in). A session that hasn't completed the second factor gets zero rows, even through a page bug or a direct API call.
-- **First visit** walks the owner through enrolling (QR code, then a 6-digit check), older-user bar, with recovery codes shown once. **Losing the factor:** a site admin can reset a user's MFA enrollment (`auth.mfa` admin API, audited), but resetting **does not grant the admin any access**. They still can't read the vault.
-- **Re-verify after 15 minutes idle** on finance pages (an app-level idle timer that re-prompts the passkey or the TOTP challenge). Optionally RLS also checks the TOTP timestamp in the JWT `amr` claim against a freshness window, e.g. 12 hours. Decide during build after testing how `amr` behaves across token refreshes.
+The site signs people in with an emailed link, so **whoever controls a member's inbox controls their session**. Every finance table and the `personal` bucket's storage policies require **`is_strong_session()`** (passkey sign-in, or TOTP completed), which comes from **[44 — Strong Sign-In](44-strong-sign-in.md)**: passkeys preferred, authenticator app as fallback, recovery codes, and admin reset that grants no access. Vault pages wrap in 44's `<RequireStrongSession>` with the 15-minute idle re-prompt. **44 must ship first.** This PRD only applies the helper.
 
 ### 2. App-layer envelope encryption (vs. anyone with database-level access)
 
 RLS stops site users. It doesn't stop **database-level access**: the Supabase dashboard, the Supabase CLI on any operator machine (including the Mac mini), backups, or a Supabase-side breach. So finance content is encrypted **before** it's stored:
 - **Key hierarchy.** A **master key (KEK)** lives **only in Vercel's Production env** (`FINANCE_KEK`, never Preview or Development, never in the database). Each document and each statement row has its own random **data key (DEK)**, stored only **wrapped** by the KEK, plus a `kek_version` for rotation.
 - **Files keep the direct-to-Storage path** (PRD 05's 4.5 MB lesson):
-  - **Upload:** a server action (aal2-checked) generates a DEK and returns it to the owner's browser with the upload path. The browser encrypts the file with **WebCrypto AES-256-GCM** (chunked for large files) and uploads **ciphertext** straight to Storage. The server stores the wrapped DEK.
-  - **Open:** the server action (aal2, audited) unwraps the DEK and returns it with a short-lived signed URL. The browser downloads ciphertext and decrypts locally.
+  - **Upload:** a server action (strong-session-checked) generates a DEK and returns it to the owner's browser with the upload path. The browser encrypts the file with **WebCrypto AES-256-GCM** (chunked for large files) and uploads **ciphertext** straight to Storage. The server stores the wrapped DEK.
+  - **Open:** the server action (strong session, audited) unwraps the DEK and returns it with a short-lived signed URL. The browser downloads ciphertext and decrypts locally.
   - Plaintext never sits in Storage, and large files never pass through a Vercel function.
 - **Statements:** amounts, names and notes are stored as AES-GCM ciphertext columns. Totals and charts are computed in the server action after decryption. That's no loss at a family's row counts, though SQL can't aggregate them.
 - **What it buys:** someone needs **both** the database **and** Vercel's production env to read anything. A database dump, a backup, a stolen CLI login or this Mac being compromised yields ciphertext.
@@ -120,7 +109,7 @@ Q&A happens in each owner's own agent (43), so **what the agent can read is deci
 
 **Eval first** (`evals/finance-import/`): synthetic statements and an estate-plan fixture (no real data), checking faithful figures, correct periods, correct citations, and no invented rows.
 
-**Slice placement:** intelligent import ships with **slice 2** (statements), since proposed rows need the statement tables.
+**Slice placement:** its own **slice 3**, after statements (proposed rows need those tables) and after 40 slice 5 (which builds the shared import-proposal module).
 
 ## Data model (slice 1)
 
@@ -128,19 +117,23 @@ Q&A happens in each owner's own agent (43), so **what the agent can read is deci
 - `personal_finance_shares`: owner_id, `grantee_id`, `section` (nullable, where null means everything), created_at. Unique on (owner, grantee, section).
 - `personal_finance_events`: append-only (insert + owner-select policies only).
 - *(slice 2)* `personal_finance_items`: owner_id, `statement` (balance_sheet / income_expenses), kind, category, name, amount (numeric), `as_of` / `period_start`/`period_end`, notes, timestamps. Edits through `recordRevision()`.
-- A `can_read_personal_finance(owner, section)` definer function used by table and storage policies. It's true for the owner, or for an active grantee with a matching share, **and only when the session is `aal2`** (or, for an agent token, when the owner has opted that agent in; see 43). PRD-26 active-only restrictive policies go on every table and the bucket.
+- A `can_read_personal_finance(owner, section)` definer function used by table and storage policies. It's true for the owner, or for an active grantee with a matching share, **and only when `is_strong_session()`** (or, for an agent token, when the owner has opted that agent in; see 43). PRD-26 active-only restrictive policies go on every table and the bucket.
 
 ## Build slices
 
-1. **Slice 1: the private document vault.**
-   - Migration (bucket + tables + RLS + function).
-   - `/advisory/my-finances`: four section drop zones, using the PRD 40 two-drop-zone drag-and-drop component generalized. Multi-file drop with per-file results.
-   - Document list per section, audited 5-minute open, replace, delete, and a share panel (add or revoke by person, per section or everything).
-   - An activity list for the owner.
-   - A plain-words privacy note at the top: "Only you can see this page's contents. People you share with can view, not change. The site's operator can technically access the database (here's what that means)."
-   - MFA enrollment and challenge flow, aal2 in every policy, envelope encryption (browser WebCrypto + server KEK), notifications, finance-page CSP.
-   - **Negative suite before anyone uploads anything real**, plus: an aal1 session (owner without the second factor) reads zero rows; storage objects are ciphertext when downloaded directly; a database-level read shows no plaintext names or amounts.
-2. **Slice 2: statements.** Balance-sheet and income & expenses editors (simple rows, add/edit/delete, revisions logged). Summary cards for net worth, total assets and liabilities, and income minus expenses for the period. A net-worth-over-time chart from `as_of` snapshots (Recharts or shadcn charts; PRD 08 planned the same dependency, so pick once). Statement rows can also arrive from **intelligent import** (below): figures read from an uploaded statement are proposed as rows for the owner to approve.
+1. **Slice 1: the encrypted private document vault** (after 44).
+   - Migration: `personal` bucket, documents, shares, events, and `can_read_personal_finance()` with `is_strong_session()` on every policy.
+   - Envelope encryption: the KEK in the Production env, browser WebCrypto AES-GCM, wrapped DEKs, the rotation runbook.
+   - `/advisory/my-finances`: four section drop zones (PRD 40's drag-and-drop component generalized), per-file results, audited 5-minute open, replace and delete.
+   - Share panel with confirmation, owner activity list, share and new-device emails, finance-page CSP, privacy note.
+   - **Negative suite before anything real is uploaded**, plus: an email-link-only session reads zero rows; storage objects are ciphertext when downloaded directly; a database-level read shows no plaintext names or amounts.
+   - Claude Security plugin scan.
+2. **Slice 2: statements.** Balance-sheet and income & expenses editors (encrypted columns, revisions logged), summary cards, and the net-worth chart (pick Recharts or shadcn charts once; PRD 08 will reuse it).
+3. **Slice 3: intelligent import** (after slice 2 and [40](40-trust-document-vault.md) slice 5). Reuse 40 slice 5's import-proposal module (extraction, proposal records, review UI) with finance prompts.
+   - Summaries, key facts, section check, and proposed statement rows into slice 2's tables.
+   - Encrypted page text for `search_finances`.
+   - The "Organize with AI" switch.
+   - `evals/finance-import/` on synthetic fixtures first.
 
 ## Verification recipe
 

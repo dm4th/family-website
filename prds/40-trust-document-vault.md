@@ -202,11 +202,10 @@ evals/trust-note/                     # handwriting OCR eval (required before sl
 ## Slice 4 — two-factor for the vault (decided by Dan, 2026-11-28)
 
 The same protection as [42](42-personal-finance-vault.md) §1, applied here: trust documents are equally sensitive, and an emailed sign-in link makes the inbox the key.
-- A migration adds 42's `is_strong_session()` (passkey sign-in, or TOTP aal2) to every read path: `trust_documents`, `trust_document_pages`, `trust_annotations`, `trust_document_access` reads, `can_read_trust_object()` (storage), and the manager-only writes.
+- **Depends on [44 — Strong Sign-In](44-strong-sign-in.md).** A migration adds 44's `is_strong_session()` (passkey sign-in, or TOTP completed) to every read path: `trust_documents`, `trust_document_pages`, `trust_annotations`, `trust_document_access` reads, `can_read_trust_object()` (storage), and the manager-only writes.
 - **Agent tokens ([43](43-agent-connector.md))** need their own rule: trust reads by an agent require an explicit per-agent opt-in, the same shape as 43's finance opt-in. Otherwise an agent token can never satisfy aal2 and is silently locked out. Decide during the build whether trust gets its own consent checkbox or shares the finance one. Recommendation: its own, unticked.
-- **Rollout order matters, because the vault is live**: ship the MFA enrollment flow first, have both managers (Dad, Dan) enroll, and then apply the aal2 migration. Otherwise the managers lock themselves out. Granted guests (adviser, accountant) must enroll before their next visit, and the page explains why.
-- Re-run the negative suite with an aal1 session (must see nothing) and an aal2 session (unchanged behavior).
-- Reuse 42's MFA components. Whichever ships first builds them.
+- **Rollout order matters, because the vault is live**: 44 ships first, both managers (Dad, Dan) register a passkey or authenticator app, and only then is this migration applied. Otherwise the managers lock themselves out. Granted guests (adviser, accountant) must enroll before their next visit, and the page explains why.
+- Re-run the negative suite with an email-link-only session (must see nothing) and a strong session (unchanged behavior). Vault pages wrap in 44's `<RequireStrongSession>`.
 
 ## Slice 5 — intelligent import (decided by Dan, 2026-11-28)
 
@@ -224,6 +223,8 @@ With Q&A moving to each user's own agent (43), **the quality of what agents can 
 - `list_trust_documents` (name, category, approved summary, date);
 - `search_trust` (text search over page text, approved summaries and facts, returning cited snippets);
 - `get_trust_document_text` (full page text, audited, with a confirmation prompt).
+
+**Build it as a reusable import-proposal module** (`src/lib/import-proposals/`: extraction, typed proposal records, approve/edit/deny review UI). [42](42-personal-finance-vault.md) slice 3 reuses it with finance prompts and encrypted storage, so keep vault-specific parts behind an adapter.
 
 The model choice gets an **eval first** (`evals/trust-import/`): planted facts with known pages, checking that facts are faithful, citations are correct, and nothing is invented. Expect Sonnet-class, as in slice 3. It runs under the decided standard commercial API terms (no training on API data).
 

@@ -1,6 +1,6 @@
 # 43 — Family Agent Connector (MCP)
 
-**Phase**: 3 · **Depends on**: nothing to build for slices 1–2. The finance slice follows [42](42-personal-finance-vault.md). The guest calendar scope needs one RLS change (below).
+**Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
 **Status**: 📝 **draft, revised after Dan's review on 2026-11-28** (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27).
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
@@ -118,16 +118,19 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 
 ## Build slices
 
-1. **Slice 1: read-only.**
-   - OAuth server and consent page; the `/api/mcp` route with role-filtered tools.
-   - Account, property, calendar, family-history and how-to search tools.
+1. **Slice 1a: plumbing and the connection test (de-risk first).**
+   - Supabase OAuth server, the consent page (no opt-in boxes yet), and the `/api/mcp` route with `withMcpAuth`, audience check and protected-resource metadata.
+   - **`whoami` only**, plus the audit table and Connected Agents page with Disconnect.
+   - **Then connect from Claude, Duet and Muse** before building any more tools. If Muse can't complete OAuth, everything after this is still worth building for the other agents, but Dan should know early.
+2. **Slice 1b: read tools.**
+   - Property, calendar, family-history and how-to search tools, role-filtered.
    - The guest-calendar RLS change.
-   - Audit table and Connected Agents page.
-   - **Then test connections from Claude, Duet and Muse** (and Instinct or ChatGPT if someone has them).
-2. **Slice 2: writes and booking approval.** `request_booking`, `cancel_my_booking`, wiki edits, and the admin booking tools with two-step decline and cancel. **Run a Claude Security plugin scan before shipping.**
-3. **Slice 3: site-admin tools.**
-4. **Slice 4: finances**, after 42.
-5. **Slice 5: trust documents**, after 40 slices 4–5. **This replaces PRD 07** (Dan, 2026-11-28).
+   - Shared query logic is factored out of existing `actions.ts`/page files. **This touches the property and calendar pages, so start after 41 slice 1 has merged** (it also edits the property page), or coordinate with it.
+   - `get_property` includes video summaries once 41 slice 2 exists. Until then it returns titles and links.
+3. **Slice 2: writes and booking approval.** `request_booking`, `cancel_my_booking`, wiki edits, and admin booking tools with two-step decline and cancel. **Claude Security plugin scan before shipping.**
+4. **Slice 3: site-admin tools.**
+5. **Slice 4: finances**, after 42 slices 1–3 and 44. Adds the consent opt-in box (strong session) and `agent_finance_access`.
+6. **Slice 5: trust documents**, after 40 slices 4–5. Adds the trust opt-in box. **Replaces PRD 07** (Dan, 2026-11-28).
 
 ## Pre-flight decisions
 
@@ -137,9 +140,9 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 | One connector | ✅ Dan, 2026-11-28 (pending any objection to the reasoning above) |
 | No personal access tokens; Muse via OAuth, then the Meta program | ✅ Dan, 2026-11-28 |
 | Guests can connect, with the scoped property and calendar reads above | ✅ Dan, 2026-11-28 |
-| Finance access is a separate per-agent opt-in at consent (aal2), enforced in RLS, with first-read email | ✅ Dan, 2026-11-28 |
+| Finance access is a separate per-agent opt-in at consent (strong session, via 44), enforced in RLS, with first-read email | ✅ Dan, 2026-11-28 |
 | Supabase OAuth server (beta) | Recommended. If it breaks, pause the connector rather than add a service key. |
-| Guest property reviews | **Separate small PRD (44)** if wanted. It's a new site feature (table, UI, moderation) before it's a tool. See below. |
+| Guest property reviews | **Separate small PRD (45)** if wanted. It's a new site feature (table, UI, moderation) before it's a tool. See below. |
 
 **On guest reviews:** the site has no reviews today. Reviews would be a `property_reviews` table (stay, rating, text, author) with a page section and an edit/remove policy, plus a `write_review` tool here. Guests can't write anything except feedback today, so this widens guest write access a little. It's worth its own short PRD so the moderation question (who can hide a review?) gets decided.
 
@@ -176,5 +179,5 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 - Muse connection test result; Dan's Meta developer-connector application.
 - Whether Duet picks up custom connectors.
-- PRD 44 (property reviews) if wanted.
+- PRD 45 (property reviews) if wanted.
 - Revisit when Supabase's OAuth server leaves beta.
