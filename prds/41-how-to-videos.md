@@ -1,100 +1,115 @@
 # 41 — How-To Videos
 
-**Phase**: 2 · **Depends on**: nothing to build. **Gated on one owner decision**: the storage plan (see the decision grid). Today's Supabase Free tier caps a single file at 50 MB, which holds only about 30–60 seconds of phone video.
-**Status**: 📝 **draft, awaiting Dan's sign-off** (requested by Dad in an email on 2026-11-17, approved for a PRD by Dan on 2026-11-26).
-**Parallel-safe with**: most PRDs. It adds a new table and a new bucket and touches one existing surface (the property detail page).
+**Phase**: 2 · **Depends on**: nothing to build. Agent access comes through [43](43-agent-connector.md).
+**Status**: 📝 **draft, revised after Dan's review on 2026-11-28** (Dad's request 2026-11-17).
+**Parallel-safe with**: most PRDs. It adds one table and a section on the property detail page.
 
 ---
 
 ## Why this exists
 
-Dad wants **short instructional videos**, for example "how to clean the boat" or "how to clean the grill". These are the "how things work here" knowledge the property pages already hold as Markdown ([03](03-properties.md) `how_to`), except some of it is much easier to show than to write. A 90-second clip of someone flushing the outboard beats three paragraphs about it.
+Dad wants **short instructional videos**, for example "how to clean the boat" or "how to clean the grill". That's the "how things work here" knowledge the property pages already hold as Markdown ([03](03-properties.md) `how_to`), except some of it is much easier to show than to write.
 
-So the videos belong **on the property they're about**. They aren't a new top-level "Videos" area. A member planning a stay at Loon-A-See should find the boat video on the Loon-A-See page next to the wifi password. A clip that isn't about one place, such as a general "how to use the family calendar", goes in an optional shared library.
+Two requirements shape the design (Dan, 2026-11-28):
 
-## User stories
+1. **Videos live on the property they're about.** The boat video sits on the Loon-A-See page next to the wifi password.
+2. **Agents must understand the videos, not just link to them.** A personal agent (Muse, Claude, …) should be able to answer "how do I store the boat?" from the video's content. It should also be able to act on it: *the day before your stay ends, remind the guest to store the boat properly, and link the video.* So each video needs a **transcript, a summary, steps, and a "when does this matter" tag** that the connector can serve.
 
-- As Dad, I film a two-minute clip on my iPhone at the dock, open the Loon-A-See page on my phone, tap **Add a how-to video**, give it a title, and it uploads. It survives a weak signal by resuming instead of starting over.
-- As a member at the cabin, I open the property page and see a **How-to videos** section with titled thumbnails. One tap plays it inline, and it works on my iPhone, my Android and my laptop.
-- As whoever knows the grill best, I replace a video with a better take, and the old one is retained in the history rather than lost.
-- As an admin, I can see how much video storage we're using so the bill never surprises us.
+## Hosting decision: unlisted YouTube on a family channel
 
-## Pre-flight decision grid (needs Dan's sign-off)
-
-| Decision | Recommendation | Notes |
+| Option | Verdict | Why |
 |---|---|---|
-| **Where videos are stored** | **Supabase Storage, new private `videos` bucket**, same auth + RLS as everything else | The alternatives: **YouTube unlisted** is free, but "unlisted" isn't private and it puts family content on a Google account. **Mux / Cloudflare Stream** (~$5–20/mo) add transcoding and adaptive streaming, but bring a new vendor, new keys and webhooks, and access control outside RLS. For a family-sized library of short clips, plain MP4/MOV files behind signed URLs play fine. Revisit Mux only if playback quality becomes a real complaint. |
-| **Storage plan** ⚠️ *the gate* | **Upgrade Supabase to Pro ($25/mo)** before building | Free tier: 1 GB total (about 100 MB used today) and a **50 MB per-file cap**. iPhone 1080p video runs about 60–130 MB per minute, so a single 2-minute clip doesn't fit. Pro gives 100 GB included, per-file limits up to 500 GB (set ours to ~1 GB), resumable uploads, daily backups, and no project pausing. Those last two matter for the whole site, not just videos (see Dad's hosting question in Open follow-ups). **Executing session: confirm the current plan and limits against live Supabase docs before building.** |
-| **Max length / size** | **~1 GB per file, soft guidance "under 5 minutes"** | Instructional, not home movies. Long family films are a different feature (Legacy, [11](11-family-legacy.md)). |
-| **Transcoding** | **None in v1.** Accept MP4 and MOV as recorded; play with a native `<video>` element | iPhones record HEVC (.mov). That plays in Safari, Chrome and Edge on current macOS, Windows and Android with hardware decode. The rare failure case (old Windows without HEVC support) gets a clear "Download to watch" fallback. If this bites in practice, add server-side transcoding later (Mux, or an ffmpeg job), which is a contained follow-up. |
-| **Upload path** | **Browser → Storage directly via TUS resumable upload** (`tus-js-client` against Supabase's resumable endpoint), never through a Vercel Function | The 4.5 MB Vercel body limit ([05](05-file-uploads.md) lesson) rules out proxying. Resumable matters because these come from phones at the lake. |
-| **Thumbnails** | **Captured in the browser at upload time**: draw a frame at ~1s to a `<canvas>`, store a small JPEG next to the video | Same plan-independent posture as PRD 17's thumbnail-on-upload. No server-side ffmpeg. |
-| **Who can add / edit / delete** | Add: any member. Edit title/description/order: any member (wiki posture, revisions logged). Delete: uploader, property admins, site admins | Matches property photos. Guests can **watch** videos on properties they're scoped to, and can't upload. |
-| **Where they live** | **Per property** (`property_id` set), plus an optional shared library (`property_id` null) at `/videos` | The library is slice 2. It ships only if Dad actually has non-property clips. |
+| **YouTube, unlisted, on a family Brand Account channel** (recommended) | ✅ | Free and unlimited, with real streaming (adaptive quality, works on every device), phone upload from the YouTube app, and **auto-generated captions**, which are our transcript source. The site stores just a video ID plus our own metadata, so the schema is tiny. It also **removes the Supabase Pro upgrade** that the first draft needed for file sizes. |
+| YouTube **private** channel | ❌ | Private videos can only be shared with specific invited Google accounts, and **don't play embedded** for anyone not signed in as one of them. So most family members and guests couldn't watch on the site. **Unlisted** is the workable "private-ish" setting: not searchable or listed, viewable by anyone with the link. Dan's call (2026-11-28): how-to videos aren't sensitive, so unlisted is acceptable. |
+| Google Drive | ❌ | Embeds need "anyone with the link" sharing anyway. Playback is a preview player rather than real streaming, there's no dependable caption source, and Drive integration on this site is already stuck behind a Google Cloud console change (PRD 38). |
+| Google Photos | ❌ | Since the 2025 API changes, apps can only read media they created or that the user picks per session (the Picker, PRD 05). There are no stable embeddable video URLs and no captions. |
+| Supabase Storage (first draft) | ❌ for now | Needs the $25/mo Pro plan for file sizes, and we'd have to build transcripts ourselves. Revisit only if a video ever needs to be truly private. |
 
-## Data model (slice 1)
+**Channel setup (once, by Dan):**
+- Create a **Brand Account** channel ("Mathieson Family"), with Dan as owner and Dad as manager, so either can upload and it isn't tied to one person's account.
+- Default upload visibility: **Unlisted**, with embedding allowed.
+
+## How a video gets on the site
+
+1. Dad films the clip and uploads it **with the YouTube app** to the family channel as Unlisted. That's the upload experience phones are best at, with resumable uploads and no work for us.
+2. On the property page he taps **Add a How-To Video**, pastes the YouTube link, and adds a title.
+3. The site stores the row and embeds the player straight away.
+
+*Why not upload through the site?* The YouTube Data API locks videos uploaded by an **unverified** API project to private until Google audits the project. That's a real process for one family's handful of clips. If Dan wants it later, apply for the audit then.
+
+## Transcript → summary → agent-ready (the core of this PRD)
+
+For each video:
+1. **Transcript.** Pulled from YouTube's auto-generated captions once they're ready (usually minutes to hours after upload). There are two ways to get it, and the first has to be **verified during build**:
+   - **Automatic:** the Data API `captions.download` called with the channel owner's OAuth token. This needs a stored refresh token with the `youtube.force-ssl` scope, which also lets the holder manage the channel. That's a standing credential, so keep it server-only, scoped to the Brand channel (never Dan's personal account), and document how to revoke it.
+   - **Manual fallback:** download the caption file in YouTube Studio and paste it into the site. Always available, and the fallback if the API path doesn't pan out.
+2. **Summary.** Claude turns the transcript into:
+   - a 2–3 sentence summary;
+   - numbered steps;
+   - **timing tags**: `arrival`, `departure`, `seasonal-open`, `seasonal-close`, `as-needed`, `safety`;
+   - optional equipment names ("boat", "grill").
+3. **A person confirms it.** The site's standing rule applies: *AI proposes, a human confirms.* The summary shows as a draft under the video until someone with edit rights approves or edits it. Approved summaries show on the page ("Steps" under the player) and are what agents see.
+
+**What agents get** (through PRD 43's connector, no extra work here):
+- `get_property` includes each video's title, link, approved summary, steps and timing tags;
+- `search_how_to` searches transcripts and steps across properties the caller can see.
+
+That's exactly what an agent needs to send "you leave tomorrow, here's how to store the boat (2-min video)": the booking end date from `get_calendar`, plus the `departure`-tagged video from `get_property`.
+
+## Data model
 
 `property_videos`:
 - `id`
-- `property_id` (FK, nullable for the shared library)
-- `title` (required)
+- `property_id` (FK)
+- `youtube_id`
+- `title`
 - `description` (Markdown, optional)
-- `storage_path` (UUID path in `videos`)
-- `thumb_path`
-- `mime_type`
-- `size_bytes`
-- `duration_seconds`
 - `sort_order`
-- `uploaded_by` (FK → profiles, ON DELETE SET NULL)
-- `replaces_id` (for "replace with a better take")
+- `transcript` (text, nullable until fetched)
+- `transcript_source` (`auto` | `manual`)
+- `summary`
+- `steps` (jsonb array)
+- `timing_tags` (text[])
+- `equipment` (text[])
+- `summary_status` (`none` | `proposed` | `approved`)
+- `approved_by`
+- `added_by` (FK → profiles, SET NULL)
 - timestamps
 
-RLS mirrors `photos`:
-- Read: active members, and guests scoped to that property.
-- Insert: active members, with `uploaded_by = auth.uid()`.
-- Update: active members (revisions via `recordRevision()`).
-- Delete: uploader, property admin or site admin.
-- Add PRD-26-style active-only restrictive policies **from day one**. PRD 40 found that later tables missed them.
+RLS mirrors `properties`:
+- Read: active members, and guests granted that property.
+- Insert and update: active non-guest members (wiki posture, `recordRevision()` on edits).
+- Delete: the person who added it, property admins and site admins.
 
-The bucket is private, with storage policies that mirror the table. Playback uses **batch-signed URLs** (the existing photo pattern), and the TTL must outlast a playthrough (~1 hour).
+PRD-26 active-only restrictive policies are added from day one. There's **no new storage bucket**. YouTube thumbnails come from `i.ytimg.com/vi/<id>/hqdefault.jpg`. Embeds use `youtube-nocookie.com`; check the site's CSP and `next.config` image domains.
 
 ## Build slices
 
-1. **Slice 1: property videos.** Migration (bucket + table + RLS + negative suite). A **How-to videos** section on `/properties/[slug]`, below how-to/guidelines: a thumbnail grid and inline `<video controls playsinline preload="metadata">` with a signed URL. An **Add a how-to video** flow: pick or record (`accept="video/*"`, `capture` on mobile), title, resumable upload with a progress bar and resume-on-reconnect, client-side duration and thumbnail capture, then the server action records the row. Edit title and order, replace, and delete. Older-user bar (PRD 29): big targets, calm copy, a clear "Uploaded, it's on the page now" ending.
-2. **Slice 2: shared library + storage meter.** `/videos` for non-property clips (only if wanted), and an admin storage usage line (sum of `size_bytes` by bucket vs plan quota) on the admin page.
-
-## Likely file layout
-
-```
-supabase/migrations/<ts>_property_videos.sql
-src/lib/videos/shared.ts           # bucket name, size cap, mime allowlist, path scheme
-src/lib/videos/upload.ts           # tus-js-client wrapper (resumable, progress, retry)
-src/lib/videos/thumbnail.ts        # <video> → <canvas> frame grab + duration
-src/components/videos/video-upload.tsx
-src/components/videos/video-grid.tsx
-src/app/(app)/properties/[slug]/videos/actions.ts
-```
-
-New dependency: `tus-js-client`.
+1. **Slice 1: videos on property pages.**
+   - Migration and RLS.
+   - A **How-To Videos** section on `/properties/[slug]`: thumbnail grid and an inline privacy-enhanced embed.
+   - The **Add a How-To Video** flow: paste a link (any YouTube URL form, normalized to an ID), title, description.
+   - Reorder, edit and remove.
+   - A manual transcript paste box.
+   - Older-user bar (PRD 29).
+2. **Slice 2: transcripts and summaries.**
+   - The caption-fetch path (decide automatic vs manual-only after the API check).
+   - Claude summary proposal (structured output: summary, steps, tags, equipment).
+   - Review/approve UI.
+   - "Steps" shown under the player.
+   - An eval with 3–4 real how-to transcripts checking that steps are faithful and nothing is invented, the same eval discipline as PRD 32/40.
 
 ## Verification recipe
 
-- **Negative suite (prod, rolled-back transaction, real JWTs):**
-  - A guest scoped to property A can't read property B's videos or objects, and can't insert.
-  - A deactivated member reads nothing.
-  - A member can't delete another member's video unless they're a property or site admin.
-- **Real-device walk:** record on an iPhone, upload over cellular, kill the connection mid-upload and confirm it resumes, then confirm playback on iPhone Safari, Android Chrome, and desktop Chrome and Safari.
-- `tsc`, `eslint` and `next build` all pass.
+- **Negative suite:** a guest without a grant for property B can't read B's videos; a deactivated member reads nothing; a member can't delete someone else's video unless they're a property admin.
+- **Real walk:** Dad uploads from his phone with the YouTube app, pastes the link, and the video plays on iPhone, Android and desktop. The transcript arrives, the proposed summary is reviewed and approved, and it appears under the player.
+- `tsc`, `eslint` and `next build` must all pass.
 
 ## Out of scope
 
-Transcoding and adaptive streaming, captions and transcripts (a possible later AI slice: auto-transcribe so the how-to text is searchable), editing or trimming in the browser, comments, and long-form family films.
+Uploading through the site, truly private video, editing or trimming, comments, and long-form family films (Legacy, [11](11-family-legacy.md)).
 
 ## Open follow-ups
 
-- **Dad's hosting question** ("where is it hosted, how do we keep it secure, is there a fee, when should we switch to that kind of relationship?"). The answer, for Dan to relay:
-  - The site runs on **Vercel** (Free) plus **Supabase** (database, storage and login; Free tier unless upgraded).
-  - Both are SOC 2 audited, and encrypt data in transit and at rest.
-  - The free tiers' real gaps are **no automatic daily backups** and **a project that can pause after inactivity** on Supabase, plus Vercel Free's non-commercial-use terms.
-  - The "right time to pay" is now-ish, and **this PRD forces it anyway**: Supabase Pro at $25/mo is the meaningful upgrade. Vercel Pro ($20/mo) is optional at this traffic level.
-- Captions/transcripts via AI as a follow-up, which would also let a future assistant answer "how do I clean the grill?" from the video.
+- Verify the `captions.download` behavior for auto-generated tracks on a Brand channel during slice 2.
+- If anyone ever needs a truly private video, that's the Supabase Storage path from the first draft (Pro plan).

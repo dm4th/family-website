@@ -1,139 +1,160 @@
 # 43 — Family Agent Connector (MCP)
 
-**Phase**: 3 · **Depends on**: nothing to build. The finance tools depend on [42](42-personal-finance-vault.md), and the "chat with finances" slice is gated on 42 shipping.
-**Status**: 📝 **draft, awaiting Dan's sign-off** (Dad's request 2026-11-17, "work with Muse on the website"; scoped by Dan 2026-11-27: "a connector for agents to do CRUD operations on data from the site … likely an MCP connector").
-**Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and connector-aware RLS on sensitive tables.
+**Phase**: 3 · **Depends on**: nothing to build for slices 1–2. The finance slice follows [42](42-personal-finance-vault.md). The guest calendar scope needs one RLS change (below).
+**Status**: 📝 **draft, revised after Dan's review on 2026-11-28** (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27).
+**Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
 
 ## Why this exists
 
-Family members are starting to use **personal AI agents**. Dad uses **Muse** (Meta). Others may use **Claude** (or Claude Duet), **ChatGPT** (or OpenAI's Dots), or **Instinct**. Dan wants those agents to work with the site on the user's behalf: check and request property bookings, look things up in family history and the directory, update a property's how-to, and eventually answer questions about the user's own finances.
+Family members are starting to use **personal AI agents**: Dad uses **Muse** (Meta), and Dan uses **Claude / Duet**. Dan wants those agents to work with the site on the user's behalf:
+- check and request bookings;
+- for admins, **review and approve family members' requests** (Dan: "let my dad see requests and approve them … with his agents");
+- look things up in family history, the directory and property how-tos (including [41](41-how-to-videos.md)'s video summaries);
+- eventually work with the user's own finances.
 
-The site must **not** grow one integration per agent product. **A single remote MCP server is the common denominator.** Every product above speaks MCP to some degree (research, 2026-11-27, summarized below).
+## Principles (decided by Dan, 2026-11-28)
 
-## The non-negotiable: the agent is the user, never more
+1. **Agents have exactly the user's permissions, no more and no less.** Every tool call runs as the signed-in user, through that user's own Supabase JWT, under the same RLS that governs their browser session. An admin's agent can do admin things, a guest's agent can do guest things, and a trust-document grantee's agent can open that document. There's **no service-role key** (as ever).
+2. **One connector, one sign-in.** It's a single "Mathieson Family" connector covering properties, calendar, family history and, later, finances. The reasoning is under "Monolith vs. separate connectors".
+3. **No personal access tokens.** Agents connect only through the OAuth flow. Muse goes through the browser OAuth flow (manual setup by Dad is acceptable) and, in time, Meta's developer-connector program, which Dan will apply to.
 
-The same rule as [40](40-trust-document-vault.md):
-- **Every tool call runs as the signed-in user, through that user's own Supabase JWT, under RLS.**
-- **No service-role key**. This repo has never used one, and it won't start here.
-- An agent can't read or change anything its user couldn't by hand.
-- Every call is logged under that user.
+**Because parity means an agent can do anything its user can, these become the safety net:**
+- **Every call is audited** with the agent's `client_id`.
+- **Writes are labelled** so clients prompt before them.
+- **Destructive acts are two-step.**
+- Results are **structured data, never prose instructions**, to limit prompt injection from wiki and story text other people wrote.
+- The user can see and **disconnect** every agent.
 
-On top of that, **agents get less than the user** on the most sensitive data (see "Connector-aware RLS").
+Trust-document opens through an agent go through PRD 40's existing audited path (`recordTrustEvent`, the planned "agent read" event), so the trust audit log still shows every read, attributed to the user *via* the agent.
 
 ## Research summary (2026-11-27)
 
-| Agent | What it is | How it connects | Fit |
-|---|---|---|---|
-| **Muse** (Meta, launched 2026-09) | Personal agent with its own VM and browser | Built-in connectors; a **developer-connector program (apply; terms not public)**; can build its own MCP client over Streamable HTTP. **Bearer token is the documented path, and OAuth into a remote MCP server from the Muse app is reported untested.** | ⚠️ **The weak spot, and it's Dad's agent.** See the Muse decision. |
-| **Claude / Duet** (Anthropic; Duet in research preview) | Assistant and proactive agent | Custom connectors = remote MCP + OAuth (Settings → Connectors → Add custom connector) | ✅ Claude. Duet probably inherits it (unconfirmed). |
-| **ChatGPT / Dots** (OpenAI, 2026-09) | Assistant and always-on agents | Custom plugins = MCP. **Full read+write only on Business/Enterprise**; Pro gets read/fetch only. | 🟡 Read on Pro, write on business plans |
-| **Instinct** (Spear Street, invite beta) | Text-first personal agent | Remote MCP URL plus a sign-in flow (per vendor pages, no official docs) | ✅ probably |
+| Agent | How it connects | Plan |
+|---|---|---|
+| **Muse** (Meta, 2026-09) | Developer-connector program (apply); can build its own MCP client over Streamable HTTP. OAuth from the Muse app is reported untested. | **Test the browser OAuth flow first.** Manual setup by Dad is fine. Dan applies to the connector program. |
+| **Claude / Duet** (Anthropic) | Custom connector = remote MCP + OAuth | **Test both.** Whether Duet picks up custom connectors is unconfirmed. |
+| **ChatGPT / Dots** (OpenAI) | Custom plugins = MCP; read+write on Business/Enterprise, read-only on Pro | Works within those plan limits |
+| **Instinct** | Remote MCP URL + sign-in flow (vendor pages only) | Probably works |
 
 ## Architecture
 
 - **MCP server inside the existing Next.js app**:
-  - `src/app/api/mcp/[transport]/route.ts`, using **`mcp-handler` v2** (Streamable HTTP; no SSE, no Redis).
-  - `withMcpAuth` verifies the bearer token: issuer, audience, expiry and signature against Supabase's JWKS.
-  - Protected-resource metadata at `/.well-known/oauth-protected-resource` (RFC 9728).
-- **Authorization server = Supabase Auth's OAuth 2.1 server**:
-  - Still **beta**, and free on our plan.
-  - Access tokens are ordinary Supabase user JWTs, so **existing RLS applies unchanged**. Each token carries a `client_id` claim.
-  - We host the **consent page** (`/oauth/consent`, Advisory styling, older-user bar). It shows which agent is asking and what it will be able to do, in plain words.
-  - Client registration is **dynamic client registration only** (Supabase doesn't support Client ID Metadata Documents yet). In Claude, pick "Register automatically".
-- **Each tool** builds a Supabase client from the caller's bearer JWT and calls the same queries and server-action logic the pages use. Shared logic is factored out of `actions.ts` where needed; it isn't reimplemented.
-- **Audience binding.** Supabase has no RFC 8707 resource binding, so a Custom Access Token Hook sets `aud` for connector clients, and `verifyToken` requires it. This stops a token minted for another app being replayed here.
+  - `src/app/api/mcp/[transport]/route.ts`, using **`mcp-handler` v2** (Streamable HTTP).
+  - `withMcpAuth` verifies issuer, audience, expiry and signature (Supabase JWKS).
+  - Protected-resource metadata at `/.well-known/oauth-protected-resource`.
+- **Authorization server = Supabase Auth's OAuth 2.1 server** (beta, no extra cost):
+  - Access tokens are ordinary Supabase user JWTs, so **existing RLS applies unchanged**, which delivers the parity principle with no extra code. Each token carries `client_id` for the audit log.
+  - We host the **consent page** (`/oauth/consent`, Advisory styling, older-user bar): "Muse wants to act as you on the Mathieson Family site. It will be able to do what you can do."
+  - Dynamic client registration (Supabase has no Client ID Metadata Documents yet).
+  - A Custom Access Token Hook sets `aud` for connector clients, and the server requires it, so tokens minted for other apps can't be replayed here.
+- **Tools reuse the site's own logic.** Each tool builds a Supabase client from the caller's bearer JWT and calls the same queries and authorization helpers the pages use (`canManageProperty()`, `requireAdmin()`, …). Shared logic is factored out of `actions.ts` where needed, never reimplemented.
+- **The tool list is filtered by role at session start.** Guests see guest tools, members see member tools, admins also see admin tools. That keeps each user's list short and relevant. RLS and the helpers still enforce everything; the filtering is for usability, not security.
 
-## Connector-aware RLS (agents get less than the user)
+## Tools
 
-Supabase OAuth scopes only cover identity claims and **do not limit database access**. Least privilege therefore lives in two places:
+Every tool is annotated with `readOnlyHint` / `destructiveHint`. Destructive tools (cancel, decline, delete) return a preview plus a confirm token, and a second call confirms.
 
-1. **The MCP server's tool allowlist** decides which tools exist at all, per slice.
-2. **RLS checks `auth.jwt() ->> 'client_id'`** on sensitive tables. It's a hard floor even if a token leaks or the server has a bug:
-   - **Trust vault (40): no access for connector tokens.** Restrictive policies deny when `client_id` is present. A trust document is never read by an agent through this path; PRD 07's in-site adviser is the designed route.
-   - **Personal finance vault (42): no access by default.** Slice 3 adds an **owner opt-in per connected agent** (an `agent_finance_access` row the owner creates), read-only.
-   - **Everything else:** the user's normal RLS applies.
+| Group | Tools | Who |
+|---|---|---|
+| **Account** | `whoami` | everyone |
+| **Properties** | `list_properties`, `get_property` (how-to, guidelines, key info, contacts, **video summaries, steps and timing tags** from 41), `search_how_to` | members: all properties. **Guests: properties they have a `property_guests` grant for.** Grants come from a stay or an upcoming reservation and persist, which matches "ever stayed or upcoming". |
+| **Calendar** | `get_calendar`, `get_availability`, `request_booking`, `cancel_my_booking` | members. **Guests: `get_calendar` returns only bookings they're on** (see the RLS change). Guests can't request bookings, the same as on the site. |
+| **Admin: bookings** | `list_pending_requests`, `approve_booking`, `decline_booking` (with a note) | **property admins and site admins** (`canManageProperty()`), the same people who approve on the site. Dad's agent can review and approve. |
+| **Admin: site** *(slice 3)* | `list_members`, `list_feedback`, `invite_member` (two-step) | site admins |
+| **Family history** | `search_directory`, `get_person`, `search_family_history` (stories, timeline, tree) | members (guests get the guest-visible subset, as on the site) |
+| **Wiki edits** | `update_property_how_to`, `add_reminder`, `submit_feedback` | members (`recordRevision()`, attributed "via <agent>") |
+| **Finances** *(slice 4)* | see "Finance tooling scope" | the owner, plus people the owner has shared with, as on the site |
 
-## Tools (by slice)
+**Required RLS change (guest calendar).** Today a guest reads only bookings they *requested*, and guests can't request. To show them "bookings they're on", widen the guest branch of `bookings: authenticated read` to also cover the booking their `property_guests` grant came from:
 
-Annotate every tool with `readOnlyHint` and `destructiveHint` so clients prompt before writes. Return **structured data** (JSON fields), never prose that could read as instructions.
+`requested_by = auth.uid() or id in (select booking_id from property_guests where profile_id = auth.uid())`
+
+That only works where `booking_id` provenance is recorded. If a stay has several guests, a proper `booking_guests` join may be needed. **Check during build** how guest invites tie to bookings today.
+
+## Monolith vs. separate connectors
+
+**Recommendation: one connector (agreeing with Dan's instinct).**
+- **Common practice:** products with one data model and one login ship **one** connector. Notion, Linear, Asana, and Atlassian (Jira + Confluence in a single connector) all do this. Separate connectors appear where the products are genuinely separate apps with separate accounts, which is why Google ships Gmail, Calendar and Drive as distinct connectors. Our site is one app, one login and one permission system.
+- **For users:** every connector is its own "add connector, sign in, approve" ritual, per agent app. Three connectors times two agents is six setups for Dad, versus two.
+- **The real cost of a monolith is tool count.** Agents choose tools less reliably when they're shown a long list. Role filtering keeps a member's list to about 15 tools and an admin's to about 22. Write crisp descriptions and avoid near-duplicate tools.
+- **Escape hatch:** the same server can expose a section at its own URL later (for example `/api/mcp/finance`) with no new code paths, if a user ever wants to connect *only* their finances to some agent.
+
+## Finance tooling scope (for slice 4, after 42)
+
+Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault section shared with them, exactly as on the site:
+- `get_net_worth`: current totals plus a trend from balance-sheet snapshots.
+- `get_balance_sheet` / `get_income_statement`: line items for a period.
+- `list_finance_documents`: names, sections and dates. Opening a document goes through an audited signed-URL step.
+- `ask_finance_question`: answers grounded in the caller's statements and approved document text, with citations.
+- *Writes:* `add_balance_sheet_item` / `update_item` (two-step, revision-logged).
+
+Because finance data is the most sensitive data an agent touches, the consent page states plainly that the agent will see finances, and every finance tool call is audited in PRD 42's own event log as well as here.
+
+## Audit and control
+
+- **`agent_tool_calls`** is append-only, with insert and owner-select policies only. Each row records the profile, `client_id`, tool, an argument hash, result status and timestamp.
+- Site admins can read **summary counts only** (calls per day). The details stay with the user. Writes also appear in `revisions`, marked "via agent".
+- The **Connected Agents** page (user menu) shows each agent with when it was connected and last used, the user's own call log, and a **Disconnect** button that revokes the agent's sessions.
+
+## Build slices
 
 1. **Slice 1: read-only.**
-   - `whoami`
-   - `list_properties` / `get_property` (how-to, guidelines, key info, contacts)
-   - `get_calendar` (bookings in a date range) / `get_availability`
-   - `search_directory` (people, honoring guest visibility)
-   - `search_family_history` (stories, timeline, tree)
-   - `list_my_requests`
-   - Plus the consent page, the audit log and the **Connected Agents** page (under the user menu: lists your agents, last used, and a **Disconnect** button that revokes the agent's sessions).
-2. **Slice 2: writes.**
-   - `request_booking` / `cancel_my_booking_request`
-   - `update_property_how_to` (`recordRevision()`, attributed to the user "via <agent>")
-   - `add_reminder`
-   - `submit_feedback`
-   - **Deletes and cancellations are two-step**: the tool returns a preview and a confirm token, and a second call confirms. Prefer soft deletes.
-3. **Slice 3: "chat with my finances."** After 42 ships: read-only tools over the caller's **own** finance vault and statements, gated by the owner opt-in. Nothing from anyone else's vault, ever, including shares (agents act only on the owner's own data in v1).
+   - OAuth server and consent page; the `/api/mcp` route with role-filtered tools.
+   - Account, property, calendar, family-history and how-to search tools.
+   - The guest-calendar RLS change.
+   - Audit table and Connected Agents page.
+   - **Then test connections from Claude, Duet and Muse** (and Instinct or ChatGPT if someone has them).
+2. **Slice 2: writes and booking approval.** `request_booking`, `cancel_my_booking`, wiki edits, and the admin booking tools with two-step decline and cancel. **Run a Claude Security plugin scan before shipping.**
+3. **Slice 3: site-admin tools.**
+4. **Slice 4: finances**, after 42.
 
-## Prompt-injection posture
+## Pre-flight decisions
 
-Wiki pages, stories and booking notes are written by other family members, and an agent reads them as text. So:
-- tool results mark user-authored text as **content**, never as instructions;
-- write tools never take their arguments from fields of earlier read results without the user in the loop (the client's write confirmation covers this);
-- finance tools (slice 3) never return free text written by other users.
+| Decision | Status |
+|---|---|
+| Agent permissions = user permissions | ✅ Dan, 2026-11-28 |
+| One connector | ✅ Dan, 2026-11-28 (pending any objection to the reasoning above) |
+| No personal access tokens; Muse via OAuth, then the Meta program | ✅ Dan, 2026-11-28 |
+| Guests can connect, with the scoped property and calendar reads above | ✅ Dan, 2026-11-28 |
+| Supabase OAuth server (beta) | Recommended. If it breaks, pause the connector rather than add a service key. |
+| Guest property reviews | **Separate small PRD (44)** if wanted. It's a new site feature (table, UI, moderation) before it's a tool. See below. |
 
-## Audit
+**On guest reviews:** the site has no reviews today. Reviews would be a `property_reviews` table (stay, rating, text, author) with a page section and an edit/remove policy, plus a `write_review` tool here. Guests can't write anything except feedback today, so this widens guest write access a little. It's worth its own short PRD so the moderation question (who can hide a review?) gets decided.
 
-`agent_tool_calls` is append-only, with insert and owner-select policies only (the PRD 40 pattern). Each row records:
-- `profile_id` and `client_id`
-- tool name and a hash of the arguments
-- result status and timestamp
+## Verification recipe
 
-Writes also show up in the normal `revisions` history, marked "via agent". Users see their own log on the Connected Agents page.
-
-## Pre-flight decision grid (needs Dan's sign-off)
-
-| Decision | Recommendation | Notes |
-|---|---|---|
-| **Protocol** | One remote MCP server (Streamable HTTP) | Covers Claude, Instinct, ChatGPT (read on Pro), and Muse's self-built client. |
-| **Auth** | Supabase OAuth 2.1 server (beta) + our consent page | Keeps "agent = user via RLS" with zero new secrets. Accept the beta risk. The fallback, if it breaks, is to pause the connector, not to switch to a service key. |
-| **Muse** ⚠️ | **Step 1: test whether Muse can complete the OAuth flow in its own browser** (a throwaway test against slice 1 on a preview). **Step 2, if not: apply to Meta's developer-connector program.** **Step 3, last resort: per-user personal access tokens.** | Step 3 is a real design problem: a long-lived token that acts as the user without a service-role key. One shape is a token that our server exchanges for a short-lived session the user approved, revocable from Connected Agents. It needs its own security review, so it's **not designed here**. |
-| **Who can connect** | Active members only in v1. Guests can't. | Guests' scoped visibility makes connector behavior harder to reason about. Revisit later. |
-| **Trust vault via agents** | **Never through this connector** | PRD 07's in-site adviser is the path for trust Q&A. |
-| **Finances via agents** | Slice 3, owner opt-in per agent, read-only, own data only | Dad's "chat with finances". |
-| **Token lifetime** | 1-hour access tokens (Supabase default), refresh via OAuth | Disconnect revokes refresh. |
+- **Parity suite:** for a guest, a member, a property admin and a site admin, every tool returns exactly what that user sees in the browser (compare row counts and IDs).
+  - A guest sees only granted properties and their own bookings.
+  - A non-admin can't approve.
+  - A wrong `aud` gets 401; a deactivated user is refused.
+  - The audit log is append-only.
+  - Trust opens via an agent appear in `trust_document_events`.
+- **Connection tests:** Claude custom connector, Duet, and Muse, documenting each one's exact setup steps for the family how-to page.
+- `tsc`, `eslint` and `next build` must all pass.
 
 ## Likely file layout
 
 ```
-src/app/api/mcp/[transport]/route.ts          # mcp-handler + withMcpAuth
+src/app/api/mcp/[transport]/route.ts
 src/app/.well-known/oauth-protected-resource/route.ts
-src/app/oauth/consent/page.tsx                # consent screen
-src/app/(app)/settings/agents/page.tsx        # Connected Agents + disconnect + audit
-src/lib/mcp/{auth,tools/*,audit}.ts
-supabase/migrations/<ts>_agent_connector.sql  # agent_tool_calls, client_id-aware restrictive policies, token hook
+src/app/oauth/consent/page.tsx
+src/app/(app)/settings/agents/page.tsx
+src/lib/mcp/{auth,registry,audit}.ts
+src/lib/mcp/tools/{account,properties,calendar,admin,history,wiki,finance}.ts
+supabase/migrations/<ts>_agent_connector.sql   # agent_tool_calls, guest booking read widening, token hook
 ```
 
 New dependencies: `mcp-handler`, `@modelcontextprotocol/server`, Zod 4 (check the repo's current Zod first).
 
-## Verification recipe
-
-- **Negative suite** (real JWTs, with and without a `client_id` claim):
-  - A connector token reads zero trust rows and zero finance rows (before opt-in).
-  - A guest can't complete consent.
-  - A token with the wrong `aud` gets 401.
-  - A deactivated user's token is refused.
-  - The audit log is append-only.
-- **End to end:** add the connector in Claude (custom connector), complete consent, and run each slice-1 tool. Confirm results match what the same user sees in the browser and that every call lands in `agent_tool_calls`. Then attempt the Muse OAuth test.
-- `tsc`, `eslint` and `next build` must all pass. Vercel function duration is fine (tools are short queries).
-
 ## Out of scope
 
-Agents acting for someone other than the signed-in user, trust-vault access, any service-role path, agent-to-agent messaging, and a public directory listing for the connector.
+Personal access tokens, any service-role path, agents acting for someone other than the signed-in user, agent-to-agent messaging, and a public connector directory listing.
 
 ## Open follow-ups
 
-- Result of the Muse OAuth test, which decides step 2/3.
-- Whether Claude Duet picks up custom connectors (unconfirmed as of 2026-11-27).
-- Revisit when Supabase's OAuth server leaves beta, or adds CIMD and per-resource audiences.
-- **Security review of this PRD's build** with the Claude Security plugin for Claude Code before slice 2 (writes) ships. See the master plan note.
+- Muse connection test result; Dan's Meta developer-connector application.
+- Whether Duet picks up custom connectors.
+- PRD 44 (property reviews) if wanted.
+- Revisit when Supabase's OAuth server leaves beta.

@@ -1,7 +1,9 @@
 # 42 — Personal Finance Vault ("My Finances")
 
 **Phase**: 3 (Advisory) · **Depends on**: [40 — Trust Document Vault](40-trust-document-vault.md) (reuses its storage, audit and grant patterns wholesale)
-**Status**: 📝 **draft, awaiting Dan's sign-off** (requested by Dad in an email on 2026-11-17, approved for a PRD by Dan on 2026-11-26).
+**Status**: 📝 **draft, approved in principle by Dan in review on 2026-11-28** ("overall this looks good").
+
+**Build order (from the review):** [40](40-trust-document-vault.md) is **already built**: all three slices are live, and only human-paced steps remain (the handwriting eval corpus, Dad's first Dropbox drag). [08](08-financial-dashboard.md) is still **blocked on its scoping conversation** with Dad (what trust data belongs in-app). This PRD doesn't depend on 08, so the recommended order is **42 → 08**. Run 08's scoping conversation alongside 42, because Dad's balance sheet and the trust dashboard may want to link.
 **Parallel-safe with**: most PRDs. It adds new tables, a new bucket and a new `/advisory/my-finances` route, and touches nothing existing except nav. It does **not** change PRD 40's trust tables.
 
 ---
@@ -40,7 +42,7 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
 | **Sections: fixed or inferred?** | **Fixed four + Other** | These are the sections Dad named. PRD 40's inferred taxonomy fit a large unknown corpus. This is a small, known one. |
 | **Sharing** | Owner shares **a whole section** (e.g. Estate plan) or **everything**, read-only, with a named member **or guest**. Revocable. | Section-level, not per-document, so there's less to manage. Guests are included so an outside accountant (a guest account via the PRD 24/39 invite flow) can be shared with. Shared readers never write. |
 | **Audit** | **Append-only `personal_finance_events`**: upload, view (each signed URL), share added/revoked, delete, statement edited. **Readable by the owner only.** | Same audit-or-abort discipline as PRD 40. Every signed URL is minted by a server action that writes the event first, with a 5-minute TTL. |
-| **AI access** | **None in v1.** | AI reading of these documents (e.g. Dad's assistant, "Muse") depends on the separate assistant-access conversation. When it comes, it goes through the PRD 40 rule: **the agent reads as the signed-in user, through RLS**, with no service-role key. |
+| **AI access** | **Through [43](43-agent-connector.md) slice 4, after this ships.** | Agents have exactly the user's permissions (Dan, 2026-11-28): an owner's agent sees the owner's vault, and a grantee's agent sees only what was shared. Every finance tool call is audited here and in 43's log. No service-role key. |
 | **Owner leaves / passes away** | **Rows stay owned; nothing auto-transfers.** Deactivation keeps the data but locks everyone out (active-only restrictive policies). | The estate-plan nature makes this matter. Succession (e.g. "on deactivation, share Estate plan with X") is a real need, but it's Dad's and the lawyer's call, not a v1 build. Listed in follow-ups. |
 
 ## Data model (slice 1)
