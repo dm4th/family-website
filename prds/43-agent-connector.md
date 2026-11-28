@@ -29,6 +29,15 @@ Family members are starting to use **personal AI agents**: Dad uses **Muse** (Me
 
 Trust-document opens through an agent go through PRD 40's existing audited path (`recordTrustEvent`, the planned "agent read" event), so the trust audit log still shows every read, attributed to the user *via* the agent.
 
+## Where the intelligence lives (Dan, 2026-11-28)
+
+**The site does AI at import time; the user's own agent does the reasoning.** Documents, videos and statements are turned into clean, structured, human-approved material **when they arrive**:
+- trust documents: [40](40-trust-document-vault.md) slice 5;
+- finance documents: [42](42-personal-finance-vault.md) intelligent import;
+- video transcripts: [41](41-how-to-videos.md).
+
+This connector serves that material through read tools. The site hosts **no Q&A agent of its own**, so PRD 07 is superseded and there's no `ask_*` tool. Better import is what makes the read tools useful.
+
 ## Research summary (2026-11-27)
 
 | Agent | How it connects | Plan |
@@ -66,6 +75,7 @@ Every tool is annotated with `readOnlyHint` / `destructiveHint`. Destructive too
 | **Family history** | `search_directory`, `get_person`, `search_family_history` (stories, timeline, tree) | members (guests get the guest-visible subset, as on the site) |
 | **Wiki edits** | `update_property_how_to`, `add_reminder`, `submit_feedback` | members (`recordRevision()`, attributed "via <agent>") |
 | **Finances** *(slice 4)* | see "Finance tooling scope" | the owner, plus people the owner has shared with, as on the site |
+| **Trust documents** *(slice 5, replaces PRD 07)* | `list_trust_documents`, `search_trust`, `get_trust_document_text` (audited, with confirmation). They serve [40](40-trust-document-vault.md) slice 5's approved summaries and facts plus page text. | people with a PRD 40 grant or managers, as on the site. **Agents need a separate, unticked per-agent trust opt-in** at consent (strong session), the same shape as finance. Every read lands in `trust_document_events` |
 
 **Required RLS change (guest calendar).** Today a guest reads only bookings they *requested*, and guests can't request. To show them "bookings they're on", widen the guest branch of `bookings: authenticated read` to also cover the booking their `property_guests` grant came from:
 
@@ -87,6 +97,7 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 - `get_net_worth`: current totals plus a trend from balance-sheet snapshots.
 - `get_balance_sheet` / `get_income_statement`: line items for a period.
 - `list_finance_documents`: names, sections and dates. Opening a document goes through an audited signed-URL step.
+- `search_finances`: searches the caller's approved facts and page text (decrypted in memory), returning cited snippets.
 - `get_finance_document_text`: the decrypted page text of one document, for the agent to reason over. This is the "whole document" step: its own audit row and a destructive-style confirmation.
 
 **No `ask_finance_question` tool and no site-side finance agent** (Dan, 2026-11-28). The connector serves data; **the user's own personal agent does the reasoning.** That keeps the site out of the LLM path for finance data (no prompts with figures leaving our server, nothing to log by accident) and avoids building a second agent. Anyone who wants to ask questions about their finances connects their agent.
@@ -116,6 +127,7 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 2. **Slice 2: writes and booking approval.** `request_booking`, `cancel_my_booking`, wiki edits, and the admin booking tools with two-step decline and cancel. **Run a Claude Security plugin scan before shipping.**
 3. **Slice 3: site-admin tools.**
 4. **Slice 4: finances**, after 42.
+5. **Slice 5: trust documents**, after 40 slices 4–5. **This replaces PRD 07** (Dan, 2026-11-28).
 
 ## Pre-flight decisions
 

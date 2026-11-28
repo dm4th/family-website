@@ -42,7 +42,7 @@ It's built **for every member, not just Dad**. Owner-scoped tables cost the same
 | **Sections: fixed or inferred?** | **Fixed four + Other** | These are the sections Dad named. PRD 40's inferred taxonomy fit a large unknown corpus. This is a small, known one. |
 | **Sharing** | Owner shares **a whole section** (e.g. Estate plan) or **everything**, read-only, with a named member **or guest**. Revocable. | Section-level, not per-document, so there's less to manage. Guests are included so an outside accountant (a guest account via the PRD 24/39 invite flow) can be shared with. Shared readers never write. |
 | **Audit** | **Append-only `personal_finance_events`**: upload, view (each signed URL), share added/revoked, delete, statement edited. **Readable by the owner only.** | Same audit-or-abort discipline as PRD 40. Every signed URL is minted by a server action that writes the event first, with a 5-minute TTL. |
-| **AI access** | **Through [43](43-agent-connector.md) slice 4, after this ships.** | Agents have exactly the user's permissions (Dan, 2026-11-28): an owner's agent sees the owner's vault, and a grantee's agent sees only what was shared. Every finance tool call is audited here and in 43's log. No service-role key. |
+| **AI access** | **Import-time AI on the site (owner-approved proposals); questions via the owner's own agent through [43](43-agent-connector.md) slice 4.** No site-side Q&A. | Agents have exactly the user's permissions (Dan, 2026-11-28): an owner's agent sees the owner's vault, and a grantee's agent sees only what was shared. Every finance tool call is audited here and in 43's log. No service-role key. |
 | **Owner leaves / passes away** | **Rows stay owned; nothing auto-transfers.** Deactivation keeps the data but locks everyone out (active-only restrictive policies). | The estate-plan nature makes this matter. Succession (e.g. "on deactivation, share Estate plan with X") is a real need, but it's Dad's and the lawyer's call, not a v1 build. Listed in follow-ups. |
 
 ## Security hardening (decided by Dan, 2026-11-28)
@@ -75,7 +75,7 @@ RLS stops site users. It doesn't stop **database-level access**: the Supabase da
 - **Statements:** amounts, names and notes are stored as AES-GCM ciphertext columns. Totals and charts are computed in the server action after decryption. That's no loss at a family's row counts, though SQL can't aggregate them.
 - **What it buys:** someone needs **both** the database **and** Vercel's production env to read anything. A database dump, a backup, a stolen CLI login or this Mac being compromised yields ciphertext.
 - **What it doesn't:** a fully compromised Vercel production deployment can still decrypt (it has the KEK). Only a passphrase only the owner knows would close that, at the cost of AI features and recoverability. Not chosen. The door stays open, because the per-document DEK can later be wrapped by a user-derived key as well.
-- **No site-side AI reads finances** (Dan, 2026-11-28: people use their own personal agent). Agent tools (43 slice 4) unwrap in memory per request to return data. Plaintext is never persisted, logged or cached.
+- **AI on the site is used only at import, never for Q&A** (Dan, 2026-11-28; see Intelligent import). Import and agent tools unwrap in memory per request. Plaintext is never persisted, logged or cached; the extracted text and facts are themselves stored encrypted.
 - Object paths stay UUIDs with no real names (PRD 40 convention). File names are encrypted too.
 - **Rotation:** a script re-wraps DEKs under a new KEK version. A runbook ships with slice 1.
 
@@ -99,6 +99,29 @@ RLS stops site users. It doesn't stop **database-level access**: the Supabase da
 
 2-step verification or passkeys on the Supabase, Vercel, GitHub and Google accounts. Review the Supabase organization's members. Sign the Supabase CLI out on machines that don't need it, and keep the Mac mini's intake builders denied access to `~/.supabase` (already the case).
 
+## Intelligent import (decided by Dan, 2026-11-28)
+
+Q&A happens in each owner's own agent (43), so **what the agent can read is decided at import time**. When a document lands in a section, the site does the AI work once and the owner approves the results:
+
+- **Text:** page text is extracted (PDF text layer, vision for scans and photos, sheet contents for CSV/XLSX).
+- **Proposals:**
+  - a **plain-language summary** (what it is, its date, its period);
+  - **key facts** with page citations (for an estate plan: executors, trustees, beneficiaries, key provisions, dates; for a statement: account, institution, period, totals);
+  - a **section check** ("this looks like an income statement, not Other");
+  - for statements, **proposed balance-sheet or income & expense rows** with as-of dates.
+- **The owner approves, edits or denies each item.** Only approved facts and rows become data agents can read. Raw extraction is kept, encrypted, as searchable page text for `search_finances`.
+
+**Security posture:**
+- The import runs in a server action as the owner, with a strong session. The server unwraps the DEK and decrypts **in memory only**.
+- It sends the document to the Anthropic API under the decided commercial terms (no training on API data; the PRD 40 posture).
+- It stores page text, summary and facts **encrypted** with the document's DEK. Prompts and responses are never logged.
+- Because encrypted text can't be searched in SQL, `search_finances` decrypts the owner's page text in memory and searches it there. That's fine at a family's document counts. No embeddings, which would leak meaning in plaintext.
+- **Owner control:** an "Organize with AI" switch per vault, **on by default**. Turning it off leaves documents as plain encrypted files.
+
+**Eval first** (`evals/finance-import/`): synthetic statements and an estate-plan fixture (no real data), checking faithful figures, correct periods, correct citations, and no invented rows.
+
+**Slice placement:** intelligent import ships with **slice 2** (statements), since proposed rows need the statement tables.
+
 ## Data model (slice 1)
 
 - `personal_finance_documents`: id, `owner_id` (FK → profiles, ON DELETE CASCADE), `section` (enum: estate_plan, income, expenses, balance_sheet, other), `name_ciphertext`, `wrapped_dek`, `kek_version`, `storage_path` (UUID path in the private **`personal`** bucket), mime_type, size_bytes, `replaces_id`, timestamps.
@@ -117,7 +140,7 @@ RLS stops site users. It doesn't stop **database-level access**: the Supabase da
    - A plain-words privacy note at the top: "Only you can see this page's contents. People you share with can view, not change. The site's operator can technically access the database (here's what that means)."
    - MFA enrollment and challenge flow, aal2 in every policy, envelope encryption (browser WebCrypto + server KEK), notifications, finance-page CSP.
    - **Negative suite before anyone uploads anything real**, plus: an aal1 session (owner without the second factor) reads zero rows; storage objects are ciphertext when downloaded directly; a database-level read shows no plaintext names or amounts.
-2. **Slice 2: statements.** Balance-sheet and income & expenses editors (simple rows, add/edit/delete, revisions logged). Summary cards for net worth, total assets and liabilities, and income minus expenses for the period. A net-worth-over-time chart from `as_of` snapshots (Recharts or shadcn charts; PRD 08 planned the same dependency, so pick once). An optional **non-AI** CSV import (column mapping, preview, confirm) is a stretch goal. Per Dan (2026-11-28), no site-side AI touches finances; anyone who wants AI help filling statements uses their own agent through 43's write tools.
+2. **Slice 2: statements.** Balance-sheet and income & expenses editors (simple rows, add/edit/delete, revisions logged). Summary cards for net worth, total assets and liabilities, and income minus expenses for the period. A net-worth-over-time chart from `as_of` snapshots (Recharts or shadcn charts; PRD 08 planned the same dependency, so pick once). Statement rows can also arrive from **intelligent import** (below): figures read from an uploaded statement are proposed as rows for the owner to approve.
 
 ## Verification recipe
 

@@ -1,7 +1,7 @@
 # 07 — Trust Document RAG / Agentic Search
 
 **Phase**: 3 · **Depends on**: trust-doc security model decision — **recommendation now drafted in [40 — Trust Document Vault](40-trust-document-vault.md)** (2026-08-30); this PRD builds on 40's vault, access model, and audit log once 40 is signed off and its slice 1 ships
-**Status**: 🔴 blocked. Do not start build until PRD 40 is signed off + its slice 1 (the vault) is shipped. PRD 40's decision grid answers most of the `Pre-flight decisions` below; the still-open items for this PRD are the embeddings provider and the disclaimer wording (lawyer).
+**Status**: ⛔ **superseded by [43 — Family Agent Connector](43-agent-connector.md) (Dan, 2026-11-28).** The site won't host its own trust Q&A agent. Family members ask questions with **their own personal agent** (Muse, Claude, …) through the connector's trust tools, which sit behind PRD 40's grants plus a per-agent opt-in. The ingestion half of this PRD (page text, summaries, key facts) lives on as **[40](40-trust-document-vault.md) slice 5, intelligent import**. Kept for history; don't build from this file.
 
 ## Onboarding (read first if you're picking this up cold)
 

@@ -73,8 +73,8 @@ The seven open questions from PRD 07's grid, now with concrete recommendations �
 | **Audit requirements** | `trust_document_events`, append-only, manager-readable; every read logged | Sign-off question for the lawyer: any retention minimum for the log itself? |
 | **Dropbox originals** | ✅ **Decided 2026-08-30 (Dan): keep Dropbox as a frozen cold backup** | The vault becomes the working copy; nothing new goes to Dropbox. The container stays untouched as a second copy. Note: Dad has said he wants out of Dropbox entirely — worth confirming with him that "frozen backup" (vs. delete-after-verification) matches his intent; deleting later is a one-way door he can take any time. |
 | **Taxonomy** | ✅ **Decided 2026-08-30: inferred, not predefined.** Documents upload uncategorized; once the corpus is in, an AI pass **proposes** a taxonomy + per-document assignments, and a manager approves/edits before anything is applied | Kills the "taxonomy conversation with Dad" blocker — the documents themselves answer it. Categories are **data (`trust_categories` rows), never a hard-coded enum**, because Dan wants this see-the-corpus-first, human-approved-taxonomy pattern reusable for any future family built on this infrastructure. Same posture as everything else: AI proposes, a manager confirms, audited. |
-| **Vector DB / embeddings** | **Deferred to PRD 07** — pgvector in Supabase, over the same `trust_document_pages` text this PRD extracts | Nothing in this PRD blocks on it. |
-| **"Not legal advice" disclaimer** | Deferred to PRD 07 (no Q&A surface ships here) | Lawyer wording sign-off still required before 07. |
+| **Vector DB / embeddings** | **Revised 2026-11-28: deferred, likely unneeded.** PRD 07 is superseded by 43. Agents search through 43's `search_trust` tool (text search over pages, summaries and approved facts). Add pgvector only if search quality demands it | Nothing in this PRD blocks on it. |
+| **"Not legal advice" disclaimer** | Revised 2026-11-28: the site has no Q&A surface. 43's trust tool descriptions and the consent screen carry the wording instead | Lawyer wording sign-off still required before 07. |
 
 ## UI requirements (from Dan, 2026-08-30)
 
@@ -90,7 +90,7 @@ Dad's real workflow is **desktop drag-and-drop out of the Dropbox folder**. The 
 1. **Slice 1 — the vault.** Migration: `trust` bucket + `trust_documents` (id, name, storage_path, `category_id` **nullable FK → `trust_categories`** — empty at first, filled by the slice-2 taxonomy pass, never an enum, version, `replaces_id`, uploaded_by, timestamps) + `trust_categories` + `trust_managers` + `is_trust_manager()` + `trust_document_access` + `trust_document_events`, RLS on everything, default deny. `/advisory/documents`: manager upload built around the **two-drop-zone drag-and-drop surface** (see UI requirements), document list filtered by grant (uncategorized at this stage — sorted by name/date), per-document grant management, audited signed-URL open. Page-level text extraction on upload → `trust_document_pages`. Negative suite before anything real is uploaded: ungranted member, granted guest, revoked guest, deactivated account, direct-URL probing.
 2. **Slice 2 — inferred taxonomy.** Once the corpus is in: a manager-only "Propose an Organization" action reads document names + first-page text and proposes `trust_categories` + per-document assignments; a review screen approves/edits/denies before anything is applied; approved categories group the document list. Audited. Small slice, but it's the reusable multi-family pattern, so it gets its own review.
 3. **Slice 3 — notebook intake.** Scan upload + `trust_note` OCR intent + handwriting eval + the approve/deny review window + `trust_annotations`. Depends on slice 1's pages table for mapping proposals.
-4. **Then PRD 07 unblocks** — embeddings + retrieval + the chat/agent surface, over this vault, through the same RLS-as-the-user posture.
+4. ~~Then PRD 07 unblocks~~ **Revised 2026-11-28:** 07 is superseded. Agents reach the vault through [43](43-agent-connector.md)'s trust tools, as the user, under these grants plus a per-agent opt-in. Slices 4 (two-factor) and 5 (intelligent import) below come first.
 
 **Migration order note:** Dad's real documents go in only after slice 1's negative suite has passed on prod — the same discipline as PRD 24 ("nothing shared with family until this ships + is live-tested").
 
@@ -208,7 +208,26 @@ The same protection as [42](42-personal-finance-vault.md) §1, applied here: tru
 - Re-run the negative suite with an aal1 session (must see nothing) and an aal2 session (unchanged behavior).
 - Reuse 42's MFA components. Whichever ships first builds them.
 
-## Open follow-ups
+## Slice 5 — intelligent import (decided by Dan, 2026-11-28)
+
+With Q&A moving to each user's own agent (43), **the quality of what agents can read is decided at import time**. So the vault does the AI work **when a document arrives**, and agents get clean, structured, approved material through read-only tools.
+
+**On upload** (and once over the existing corpus), the server reads the document (already page-extracted by slice 1; image-only pages go through the slice-3 vision path) and **proposes**:
+- a **plain-language summary** (what this document is, its date, parties, status: current, superseded or draft);
+- **key facts** with page citations: trustees, beneficiaries, distribution terms, dates, amounts, named advisers. Each fact is short, typed and cited to a page;
+- **links** to related documents ("amends the 2019 restatement, Article IV"), reusing slice 3's mapping machinery;
+- a **category** (slice 2's taxonomy) for uncategorized arrivals.
+
+**A manager approves, edits or denies each proposal**, the slice 2/3 review pattern. Only **approved** summaries and facts are served to agents; raw OCR never is. Every proposal and approval is audited.
+
+**What 43's trust tools then serve** (behind grants, `is_strong_session()` for people, per-agent opt-in for agents):
+- `list_trust_documents` (name, category, approved summary, date);
+- `search_trust` (text search over page text, approved summaries and facts, returning cited snippets);
+- `get_trust_document_text` (full page text, audited, with a confirmation prompt).
+
+The model choice gets an **eval first** (`evals/trust-import/`): planted facts with known pages, checking that facts are faithful, citations are correct, and nothing is invented. Expect Sonnet-class, as in slice 3. It runs under the decided standard commercial API terms (no training on API data).
+
+
 
 - Lawyer conversation: envelope encryption, audit-log retention, disclaimer wording (before 07). *(ZDR dropped 2026-08-30 — Dan's call that it will never be required.)*
 - ~~Trust-doc taxonomy conversation with Dad~~ — resolved by the inferred-taxonomy decision above (slice 2); no conversation needed, the corpus + an approval pass answers it.
