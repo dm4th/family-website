@@ -1,0 +1,171 @@
+# 42 — Personal Finance Vault ("My Finances")
+
+**Phase**: 3 (Advisory) · **Depends on**: [44 — Strong Sign-In](44-strong-sign-in.md) (must ship first); [40](40-trust-document-vault.md) (reuses its storage, audit and grant patterns); slice 3 reuses [40](40-trust-document-vault.md) slice 5's import-proposal module. **Owner action before slice 1:** add `FINANCE_KEK` to Vercel **Production only**.
+**Status**: 📝 **draft, approved in principle by Dan in review on 2026-11-28** ("overall this looks good").
+
+**Build order (from the review):** [40](40-trust-document-vault.md) is **already built**: all three slices are live, and only human-paced steps remain (the handwriting eval corpus, Dad's first Dropbox drag). [08](08-financial-dashboard.md) is still **blocked on its scoping conversation** with Dad (what trust data belongs in-app). This PRD doesn't depend on 08, so the recommended order is **42 → 08**. Run 08's scoping conversation alongside 42, because Dad's balance sheet and the trust dashboard may want to link.
+**Parallel-safe with**: most PRDs. It adds new tables, a new bucket and a new `/advisory/my-finances` route, and touches nothing existing except nav. It does **not** change PRD 40's trust tables.
+
+---
+
+## Why this exists
+
+Dad asked for "another tab for my own personal estate plan, income statement, expenses, and balance sheet, **locked so other users can't see it**."
+
+That is a different thing from the two Advisory features already planned:
+
+| | Trust vault ([40](40-trust-document-vault.md)) | Trust dashboard ([08](08-financial-dashboard.md)) | **My Finances (this PRD)** |
+|---|---|---|---|
+| Whose data | The family trust's | The trust's | **One person's own** |
+| Default reader | Nobody, explicit grants | Beneficiaries | **Only the owner** |
+| Managed by | Trust managers (Dad + Dan) | Trustees | **The owner, alone** |
+
+So it gets its own space, and its own access model that's stricter than the trust vault's. **No role on the site, including site admin and trust manager, grants read access to someone else's personal finances.** Only the owner, plus anyone the owner explicitly shares with by name (for example Dan, or an accountant), can read them.
+
+It's built **for every member, not just Dad**. Owner-scoped tables cost the same as Dad-only ones, and "a private place for my own estate paperwork" is useful to the whole family. The tab is visible to members and empty until someone uses it.
+
+## User stories
+
+- As Dad, I open **Advisory → My Finances** and drag in my estate plan PDF, last year's income statement and a balance sheet spreadsheet. They're filed under the right headings, and nobody else on the site can see they exist.
+- As Dad, I keep a simple **balance sheet** (assets and liabilities, each with a value and an "as of" date) and an **income & expenses** summary. I update them a few times a year and see my net worth over time.
+- As Dad, I **share** my estate plan section, read-only, with Dan, and later stop sharing. I can see who opened what and when.
+- As Dan (site admin, trust manager), I **cannot** see Dad's My Finances unless he has shared it with me. That holds even on the admin page.
+- As any other member, I see my own empty My Finances page and nothing of anyone else's.
+
+## Pre-flight decision grid (needs Dan's sign-off)
+
+| Decision | Recommendation | Notes |
+|---|---|---|
+| **Who can read** | **Owner only by default**, plus explicit per-person shares the owner creates. **No `is_admin()` or `is_trust_manager()` bypass anywhere.** | Stricter than PRD 40, where managers read everything. Policies key off `owner_id = auth.uid()` or a `personal_finance_shares` row. |
+| **The honest limit: operators** | **State it in the UI and to Dad, plainly.** RLS stops every *site user*. It does not stop whoever *operates the database*: the Supabase project owner (Dan), anything using the database owner role (the Supabase CLI and dashboard), and a Claude session with that CLI access. | This is the same limit PRD 40 names. If Dad needs privacy even from Dan-as-operator, the answer is **app-layer encryption with a key only Dad holds** (a passphrase, encrypted in the browser). That's a real cost: no AI reading, no server-side search, and a lost passphrase means lost data. **Decided 2026-11-28: server-held envelope encryption in slice 1** (see Security hardening §2), so database-level access alone (Dan, the CLI, backups) yields ciphertext. A user-held passphrase is still not chosen (it would lose AI and recovery), and the door stays open. |
+| **What it holds (v1)** | **Documents + two simple structured statements.** Documents in four fixed sections: **Estate plan**, **Income**, **Expenses**, **Balance sheet**, plus *Other*. Structured: a **balance sheet** (line items: name, kind asset/liability, category, value, as-of date) and an **income & expenses** summary (line items per period: name, kind, category, amount, period). | Dad works in wealth management and will have spreadsheets. v1 accepts the files as they are. The structured statements are for the at-a-glance view (net worth, income minus expenses, trend). **Not** budgeting software, bank sync or transaction import (out of scope). |
+| **Sections: fixed or inferred?** | **Fixed four + Other** | These are the sections Dad named. PRD 40's inferred taxonomy fit a large unknown corpus. This is a small, known one. |
+| **Sharing** | Owner shares **a whole section** (e.g. Estate plan) or **everything**, read-only, with a named member **or guest**. Revocable. | Section-level, not per-document, so there's less to manage. Guests are included so an outside accountant (a guest account via the PRD 24/39 invite flow) can be shared with. Shared readers never write. |
+| **Audit** | **Append-only `personal_finance_events`**: upload, view (each signed URL), share added/revoked, delete, statement edited. **Readable by the owner only.** | Same audit-or-abort discipline as PRD 40. Every signed URL is minted by a server action that writes the event first, with a 5-minute TTL. |
+| **AI access** | **Import-time AI on the site (owner-approved proposals); questions via the owner's own agent through [43](43-agent-connector.md) slice 4.** No site-side Q&A. | Agents have exactly the user's permissions (Dan, 2026-11-28): an owner's agent sees the owner's vault, and a grantee's agent sees only what was shared. Every finance tool call is audited here and in 43's log. No service-role key. |
+| **Owner leaves / passes away** | **Rows stay owned; nothing auto-transfers.** Deactivation keeps the data but locks everyone out (active-only restrictive policies). | The estate-plan nature makes this matter. Succession (e.g. "on deactivation, share Estate plan with X") is a real need, but it's Dad's and the lawyer's call, not a v1 build. Listed in follow-ups. |
+
+## Security hardening (decided by Dan, 2026-11-28)
+
+Dan: "I'm more worried about compromised access to financial data." So this PRD carries four protections beyond PRD 40's model, each aimed at a specific way in:
+
+### 1. Strong session required, enforced by the database (vs. a compromised email inbox)
+
+The site signs people in with an emailed link, so **whoever controls a member's inbox controls their session**. Every finance table and the `personal` bucket's storage policies require **`is_strong_session()`** (passkey sign-in, or TOTP completed), which comes from **[44 — Strong Sign-In](44-strong-sign-in.md)**: passkeys preferred, authenticator app as fallback, recovery codes, and admin reset that grants no access. Vault pages wrap in 44's `<RequireStrongSession>` with the 15-minute idle re-prompt. **44 must ship first.** This PRD only applies the helper.
+
+### 2. App-layer envelope encryption (vs. anyone with database-level access)
+
+RLS stops site users. It doesn't stop **database-level access**: the Supabase dashboard, the Supabase CLI on any operator machine (including the Mac mini), backups, or a Supabase-side breach. So finance content is encrypted **before** it's stored:
+- **Key hierarchy.** A **master key (KEK)** lives **only in Vercel's Production env** (`FINANCE_KEK`, never Preview or Development, never in the database). Each document and each statement row has its own random **data key (DEK)**, stored only **wrapped** by the KEK, plus a `kek_version` for rotation.
+- **Files keep the direct-to-Storage path** (PRD 05's 4.5 MB lesson):
+  - **Upload:** a server action (strong-session-checked) generates a DEK and returns it to the owner's browser with the upload path. The browser encrypts the file with **WebCrypto AES-256-GCM** (chunked for large files) and uploads **ciphertext** straight to Storage. The server stores the wrapped DEK.
+  - **Open:** the server action (strong session, audited) unwraps the DEK and returns it with a short-lived signed URL. The browser downloads ciphertext and decrypts locally.
+  - Plaintext never sits in Storage, and large files never pass through a Vercel function.
+- **Statements:** amounts, names and notes are stored as AES-GCM ciphertext columns. Totals and charts are computed in the server action after decryption. That's no loss at a family's row counts, though SQL can't aggregate them.
+- **What it buys:** someone needs **both** the database **and** Vercel's production env to read anything. A database dump, a backup, a stolen CLI login or this Mac being compromised yields ciphertext.
+- **What it doesn't:** a fully compromised Vercel production deployment can still decrypt (it has the KEK). Only a passphrase only the owner knows would close that, at the cost of AI features and recoverability. Not chosen. The door stays open, because the per-document DEK can later be wrapped by a user-derived key as well.
+- **AI on the site is used only at import, never for Q&A** (Dan, 2026-11-28; see Intelligent import). Import and agent tools unwrap in memory per request. Plaintext is never persisted, logged or cached; the extracted text and facts are themselves stored encrypted.
+- Object paths stay UUIDs with no real names (PRD 40 convention). File names are encrypted too.
+- **Rotation:** a script re-wraps DEKs under a new KEK version. A runbook ships with slice 1.
+
+### 3. Notifications (vs. silent misuse)
+
+- Email the owner when:
+  - **a share is added or revoked**;
+  - **an agent reads finances for the first time** (43);
+  - **a new device or browser opens the vault**.
+- **Weekly digest** of all finance reads by anyone other than the owner, plus agent reads.
+- **Emails never contain figures or document contents**: "Your finances were viewed by Muse", with a link.
+
+### 4. Leak hygiene
+
+- **No finance content in logs.** Server actions log IDs only. Error reporting scrubs payloads. Prompts and responses for AI features aren't logged.
+- **Minimal new dependencies** on finance routes. Turn on Dependabot alerts. A **Claude Security plugin scan before slice 1 ships**, and again before 43 slice 4.
+- **Strict CSP** on `/advisory/my-finances`: `connect-src` limited to our origin and Supabase. No third-party scripts or embeds on finance pages.
+- Every new share asks the owner to confirm ("Share Estate plan with …? They'll be able to view, not change").
+
+### Operator hygiene (Dan, outside the code)
+
+2-step verification or passkeys on the Supabase, Vercel, GitHub and Google accounts. Review the Supabase organization's members. Sign the Supabase CLI out on machines that don't need it, and keep the Mac mini's intake builders denied access to `~/.supabase` (already the case).
+
+## Intelligent import (decided by Dan, 2026-11-28)
+
+Q&A happens in each owner's own agent (43), so **what the agent can read is decided at import time**. When a document lands in a section, the site does the AI work once and the owner approves the results:
+
+- **Text:** page text is extracted (PDF text layer, vision for scans and photos, sheet contents for CSV/XLSX).
+- **Proposals:**
+  - a **plain-language summary** (what it is, its date, its period);
+  - **key facts** with page citations (for an estate plan: executors, trustees, beneficiaries, key provisions, dates; for a statement: account, institution, period, totals);
+  - a **section check** ("this looks like an income statement, not Other");
+  - for statements, **proposed balance-sheet or income & expense rows** with as-of dates.
+- **The owner approves, edits or denies each item.** Only approved facts and rows become data agents can read. Raw extraction is kept, encrypted, as searchable page text for `search_finances`.
+
+**Security posture:**
+- The import runs in a server action as the owner, with a strong session. The server unwraps the DEK and decrypts **in memory only**.
+- It sends the document to the Anthropic API under the decided commercial terms (no training on API data; the PRD 40 posture).
+- It stores page text, summary and facts **encrypted** with the document's DEK. Prompts and responses are never logged.
+- Because encrypted text can't be searched in SQL, `search_finances` decrypts the owner's page text in memory and searches it there. That's fine at a family's document counts. No embeddings, which would leak meaning in plaintext.
+- **Owner control:** an "Organize with AI" switch per vault, **on by default**. Turning it off leaves documents as plain encrypted files.
+
+**Eval first** (`evals/finance-import/`): synthetic statements and an estate-plan fixture (no real data), checking faithful figures, correct periods, correct citations, and no invented rows.
+
+**Slice placement:** its own **slice 3**, after statements (proposed rows need those tables) and after 40 slice 5 (which builds the shared import-proposal module).
+
+## Data model (slice 1)
+
+- `personal_finance_documents`: id, `owner_id` (FK → profiles, ON DELETE CASCADE), `section` (enum: estate_plan, income, expenses, balance_sheet, other), `name_ciphertext`, `wrapped_dek`, `kek_version`, `storage_path` (UUID path in the private **`personal`** bucket), mime_type, size_bytes, `replaces_id`, timestamps.
+- `personal_finance_shares`: owner_id, `grantee_id`, `section` (nullable, where null means everything), created_at. Unique on (owner, grantee, section).
+- `personal_finance_events`: append-only (insert + owner-select policies only).
+- *(slice 2)* `personal_finance_items`: owner_id, `statement` (balance_sheet / income_expenses), kind, category, name, amount (numeric), `as_of` / `period_start`/`period_end`, notes, timestamps. Edits through `recordRevision()`.
+- A `can_read_personal_finance(owner, section)` definer function used by table and storage policies. It's true for the owner, or for an active grantee with a matching share, **and only when `is_strong_session()`** (or, for an agent token, when the owner has opted that agent in; see 43). PRD-26 active-only restrictive policies go on every table and the bucket.
+
+## Build slices
+
+1. **Slice 1: the encrypted private document vault** (after 44).
+   - Migration: `personal` bucket, documents, shares, events, and `can_read_personal_finance()` with `is_strong_session()` on every policy.
+   - Envelope encryption: the KEK in the Production env, browser WebCrypto AES-GCM, wrapped DEKs, the rotation runbook.
+   - `/advisory/my-finances`: four section drop zones (PRD 40's drag-and-drop component generalized), per-file results, audited 5-minute open, replace and delete.
+   - Share panel with confirmation, owner activity list, share and new-device emails, finance-page CSP, privacy note.
+   - **Negative suite before anything real is uploaded**, plus: an email-link-only session reads zero rows; storage objects are ciphertext when downloaded directly; a database-level read shows no plaintext names or amounts.
+   - Claude Security plugin scan.
+2. **Slice 2: statements.** Balance-sheet and income & expenses editors (encrypted columns, revisions logged), summary cards, and the net-worth chart (pick Recharts or shadcn charts once; PRD 08 will reuse it).
+3. **Slice 3: intelligent import** (after slice 2 and [40](40-trust-document-vault.md) slice 5). Reuse 40 slice 5's import-proposal module (extraction, proposal records, review UI) with finance prompts.
+   - Summaries, key facts, section check, and proposed statement rows into slice 2's tables.
+   - Encrypted page text for `search_finances`.
+   - The "Organize with AI" switch.
+   - `evals/finance-import/` on synthetic fixtures first.
+
+## Verification recipe
+
+**Negative suite (prod, real JWTs, rolled-back transaction):**
+- Owner: reads, writes and audits their own data.
+- **Site admin who isn't the owner: zero rows from every table, storage function denies, can't self-share.**
+- **Trust manager: same zero.**
+- Ungranted member: zero.
+- Granted member: sees only the shared section, can't write, can't read the audit log, can't add shares.
+- Granted guest: same as a granted member.
+- Revoked share: cut off immediately.
+- Deactivated owner: nobody reads, the owner included.
+- Direct storage-path probing: denied.
+- Audit log: update/delete touch 0 rows.
+
+Then a Claude Security plugin scan, and a real walk with Dad's first non-sensitive document. `tsc`, `eslint` and `next build` must all pass.
+
+## Likely file layout
+
+```
+supabase/migrations/<ts>_personal_finance_vault.sql
+src/lib/personal-finance/{shared,auth,audit}.ts
+src/app/(app)/advisory/my-finances/{page.tsx,actions.ts,section-upload.tsx,share-panel.tsx}
+src/components/app-shell/nav-config.ts   # "My Finances" under Advisory
+```
+
+## Out of scope
+
+Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparation, investment performance analytics, editing documents in the browser, and a user-held passphrase key (door kept open). AI reading comes via 43 slice 4.
+
+## Open follow-ups
+
+- ~~Privacy bar vs. the operator~~: decided 2026-11-28, server-held envelope encryption in slice 1. Tell Dad plainly that database access alone no longer reveals anything, and that a fully compromised production deployment still could.
+- **Succession**: what should happen to an owner's estate-plan section when they pass away or are deactivated? Dad and the lawyer decide, then a small follow-up slice.
+- **Overlap with PRD 08**: if Dad's balance sheet includes his trust interest, the two may later want a link. Not before both exist.
