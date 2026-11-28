@@ -1,7 +1,7 @@
 # 44 — Strong Sign-In (Passkeys + Authenticator App)
 
 **Phase**: 3 (foundation) · **Depends on**: nothing to build. **Owner actions before build:** enable passkeys in the Supabase dashboard and choose the **RP ID** (`mathiesonfamily.app`; it can't be changed later without breaking every enrolled passkey). Confirm TOTP MFA is enabled.
-**Status**: 📝 **draft** (split out 2026-11-28 from [42](42-personal-finance-vault.md) §1 during the build-plan pass, so one session owns the shared piece).
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (split out 2026-11-28 from [42](42-personal-finance-vault.md) §1 during the build-plan pass, so one session owns the shared piece).
 **Used by**: [40](40-trust-document-vault.md) slice 4 (two-factor on the trust vault), [42](42-personal-finance-vault.md) (every finance policy), and [43](43-agent-connector.md) (finance and trust opt-ins at consent require a strong session).
 **Parallel-safe with**: 41 and 43 slice 1. It adds an account-security page, a SQL helper and sign-in UI. It changes **no existing policy**. Consumers apply the helper in their own slices.
 

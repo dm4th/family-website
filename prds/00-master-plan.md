@@ -11,7 +11,8 @@
 If you're a contributor (human or agent) picking up work on a specific feature:
 
 1. **Read [CLAUDE.md](../CLAUDE.md)** — project conventions (stack, Supabase keys, Next.js 16 proxy rename, admin tiers, "update PRDs when finishing a chunk").
-2. **Skim this file's "Active queue"** below to find the right PRD.
+2. **Building PRDs 40–44? Go to the [Build sequence](#build-sequence-for-prds-4044-agreed-2026-11-28) instead of the Active queue.** Pick the **first ⬜ line (top to bottom) whose "Needs" are all met**: every predecessor line shows ✅ and every owner action it needs is ticked. **Claim it before writing code:** run `gh pr list --state open --search "PRD in:title"` to make sure nobody has it, open a **draft PR** titled per the [review protocol](../CLAUDE.md) (e.g. `PRD 44: strong sign-in`), and set the line to 🔨 with the PR number in that PR. If no line is pickable, stop and tell Dan which owner action or predecessor is blocking. Never start a line whose needs aren't met.
+   For anything else, skim the "Active queue" below to find the right PRD.
 3. **Read the per-feature PRD top-to-bottom.** Each unshipped PRD has a `Status`, `Onboarding`, `Pre-flight decisions`, `Likely file layout`, and `Verification recipe` section that should give you everything you need to start.
 4. **Check [supabase/README.md](../supabase/README.md)** if your work involves migrations.
 5. **Consult the skills at `.agents/skills/`** for Supabase patterns (the `supabase` and `supabase-postgres-best-practices` skills are more current than training data).
@@ -51,10 +52,10 @@ The first-slice build was a single long session, deliberately. From here, every 
 | [40 — Trust Document Vault](40-trust-document-vault.md) | 🚧 **slice 1 (vault) ✅ live on prod 2026-08-30** (PR #52 merged, migration applied, managers seated Dan + Dad, negative suite passed — cleared for Dad's first real upload); **slice 2 (inferred taxonomy) ✅ live on prod 2026-08-30** (PR #53 merged, eval GATE PASS, migration applied + verified; first real Organize press awaits a non-empty register); **slice 3 (notebook intake) ✅ merged + migration live 2026-08-30** (PR #54; RLS suite passed; **the handwriting eval remains the SHIP GATE** — family photographs the 7-page corpus per `evals/trust-note/README.md` before the real notebook is read). **Slices 1–3 built; slice 4 (two-factor on every read) and slice 5 (intelligent import: approved summaries and key facts for agent tools) decided 2026-11-28, pending** | most | **The trust-doc security foundation** — answers the security-model open decision that has gated 07/08. Supabase Storage private `trust` bucket, **default-deny explicit-grant access** (`trust_document_access` + `trust_managers`, not `is_admin()`), append-only audit log, agent-reads-as-the-user (no service-role key), adviser/accountant as guest-role accounts + grants. Slice 2: notebook scan OCR (Smart Intake pattern, `trust_note` intent) with per-item approve/deny into `trust_annotations`. Unblocks 07 once signed off + slice 1 ships. |
 | [07 — Trust-doc RAG](07-trust-doc-rag.md) | ⛔ superseded 2026-11-28 by [43](43-agent-connector.md) | — | No in-site trust Q&A agent. Users ask through their own agent via 43's trust tools (grants plus per-agent opt-in). Ingestion moves to [40](40-trust-document-vault.md) slice 5 (intelligent import). |
 | [08 — Financial dashboard](08-financial-dashboard.md) | 🔴 blocked | — | Same security gate as 07, plus a real scoping conversation with Dan's dad about what data should surface. |
-| [41 — How-To Videos](41-how-to-videos.md) | 📝 draft, revised after Dan's 2026-11-28 review | most | Instructional clips **on the property page they're about**, hosted **unlisted on a family YouTube Brand channel** (free, real streaming, auto-captions, no Supabase Pro needed). The site stores the video ID, a transcript, and a Claude-proposed, human-approved **summary, steps and timing tags** (arrival/departure/seasonal) so agents (43) can answer questions and send "store the boat before you leave" reminders. |
-| [42 — Personal Finance Vault](42-personal-finance-vault.md) | 📝 draft, approved in principle 2026-11-28; build **42 → 08** (40 is already built) | 40 | "My Finances" under Advisory: each member's own estate plan, income, expenses and balance sheet. **Owner-only by default with no admin or trust-manager bypass**, plus named read-only shares and an owner-readable audit log. Reuses PRD 40's patterns. Slice 2 adds simple balance-sheet and income & expenses statements. The operator-access limit is stated plainly. **Hardened 2026-11-28:** two-factor (aal2) enforced in RLS, server-held envelope encryption (browser WebCrypto + a KEK held only in the Vercel Production env), owner notifications, finance-page CSP. |
-| [43 — Family Agent Connector (MCP)](43-agent-connector.md) | 📝 draft, revised after Dan's 2026-11-28 review | 42 (finance slice only) | **One** remote MCP connector in the Next app (`mcp-handler` v2) with Supabase Auth's OAuth 2.1 server (beta). **Agents get exactly their user's permissions** via the user's JWT and RLS: admins can approve bookings, guests read granted properties and their own bookings, and there's no service-role key and no personal access tokens. Role-filtered tool lists, audit log plus Connected Agents page, two-step destructive acts. Test Claude, Duet and Muse (browser OAuth; Dan applying to Meta's connector program). |
-| [44 — Strong Sign-In](44-strong-sign-in.md) | 📝 draft (split out 2026-11-28) | — | **Shared foundation, build first:** passkeys (Supabase beta) for sign-in and step-up, an authenticator app as fallback, and **`is_strong_session()`**, the one RLS predicate that 40 slice 4, 42 and 43's opt-ins all call. Applies to no table itself. |
+| [41 — How-To Videos](41-how-to-videos.md) | 🟢 ready (signed off 2026-11-28); see Build sequence | most | Instructional clips **on the property page they're about**, hosted **unlisted on a family YouTube Brand channel** (free, real streaming, auto-captions, no Supabase Pro needed). The site stores the video ID, a transcript, and a Claude-proposed, human-approved **summary, steps and timing tags** (arrival/departure/seasonal) so agents (43) can answer questions and send "store the boat before you leave" reminders. |
+| [42 — Personal Finance Vault](42-personal-finance-vault.md) | 🟢 ready (signed off 2026-11-28); see Build sequence | 40 | "My Finances" under Advisory: each member's own estate plan, income, expenses and balance sheet. **Owner-only by default with no admin or trust-manager bypass**, plus named read-only shares and an owner-readable audit log. Reuses PRD 40's patterns. Slice 2 adds simple balance-sheet and income & expenses statements. The operator-access limit is stated plainly. **Hardened 2026-11-28:** two-factor (aal2) enforced in RLS, server-held envelope encryption (browser WebCrypto + a KEK held only in the Vercel Production env), owner notifications, finance-page CSP. |
+| [43 — Family Agent Connector (MCP)](43-agent-connector.md) | 🟢 ready (signed off 2026-11-28); see Build sequence | 42 (finance slice only) | **One** remote MCP connector in the Next app (`mcp-handler` v2) with Supabase Auth's OAuth 2.1 server (beta). **Agents get exactly their user's permissions** via the user's JWT and RLS: admins can approve bookings, guests read granted properties and their own bookings, and there's no service-role key and no personal access tokens. Role-filtered tool lists, audit log plus Connected Agents page, two-step destructive acts. Test Claude, Duet and Muse (browser OAuth; Dan applying to Meta's connector program). |
+| [44 — Strong Sign-In](44-strong-sign-in.md) | 🟢 ready (signed off 2026-11-28); see Build sequence | — | **Shared foundation, build first:** passkeys (Supabase beta) for sign-in and step-up, an authenticator app as fallback, and **`is_strong_session()`**, the one RLS predicate that 40 slice 4, 42 and 43's opt-ins all call. Applies to no table itself. |
 
 **Parallel-safety legend**: features marked "parallel-safe with" can be developed simultaneously without merge conflicts (different tables, different routes, different components). The shared infrastructure (PhotoUpload, recordRevision, canManageProperty, etc.) is stable — adding to it is fine; reshaping it should be done in a dedicated session.
 
@@ -62,31 +63,33 @@ The first-slice build was a single long session, deliberately. From here, every 
 
 One session and one branch per line. Lines within a wave can run in parallel. **Owner actions** (Dan) gate some lines and are listed at the end.
 
-| Wave | Session | Needs |
-|---|---|---|
-| 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project |
-| 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen |
-| 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled |
-| 2 | **40 s4**: strong session on every trust-vault read | 44 merged; **Dad + Dan enroll before the migration** |
-| 2 | **42 s1**: encrypted personal finance vault | 44 merged; `FINANCE_KEK` in Vercel Production |
-| 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) |
-| 2 | **41 s2**: transcripts + approved summaries | 41 s1 |
-| 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 |
-| 3 | **42 s2**: statements | 42 s1 |
-| 3 | **43 s2**: writes + booking approval (Claude Security scan) | 43 s1b |
-| 4 | **42 s3**: finance intelligent import (reuses 40 s5's module) | 42 s2, 40 s5 |
-| 4 | **43 s3**: site-admin tools | 43 s2 |
-| 5 | **43 s4**: finance tools + finance opt-in | 42 s1–s3 |
-| 5 | **43 s5**: trust tools + trust opt-in (replaces 07) | 40 s4–s5 |
+**Status:** ⬜ not started · 🔨 in progress (PR #) · ✅ merged. The building session updates its line in its own PR: 🔨 when it claims the line, ✅ in the final commit before merge. The reviewer checks it.
 
-**Owner actions:**
-- create the YouTube Brand channel and Google Cloud project (41);
-- enable passkeys and pick the RP ID `mathiesonfamily.app`, which is permanent (44);
-- enable Supabase's OAuth 2.1 server (43);
-- add `FINANCE_KEK` to Vercel Production only (42);
-- enroll a passkey before 40 s4's migration (Dad + Dan);
-- apply to Meta's developer-connector program (43);
-- turn on 2-step verification for the Supabase, Vercel, GitHub and Google accounts.
+| Wave | Session | Needs | Status |
+|---|---|---|---|
+| 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project | ⬜ |
+| 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen | ⬜ |
+| 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ⬜ |
+| 2 | **40 s4**: strong session on every trust-vault read | 44 merged; **Dad + Dan enroll before the migration** | ⬜ |
+| 2 | **42 s1**: encrypted personal finance vault | 44 merged; `FINANCE_KEK` in Vercel Production | ⬜ |
+| 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ⬜ |
+| 2 | **41 s2**: transcripts + approved summaries | 41 s1 | ⬜ |
+| 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
+| 3 | **42 s2**: statements | 42 s1 | ⬜ |
+| 3 | **43 s2**: writes + booking approval (Claude Security scan) | 43 s1b | ⬜ |
+| 4 | **42 s3**: finance intelligent import (reuses 40 s5's module) | 42 s2, 40 s5 | ⬜ |
+| 4 | **43 s3**: site-admin tools | 43 s2 | ⬜ |
+| 5 | **43 s4**: finance tools + finance opt-in | 42 s1–s3 | ⬜ |
+| 5 | **43 s5**: trust tools + trust opt-in (replaces 07) | 40 s4–s5 | ⬜ |
+
+**Owner actions** (Dan ticks these, or tells a session to; a line that needs an unticked action isn't pickable):
+- [ ] YouTube Brand channel + Google Cloud project (YouTube Data API, OAuth consent screen published to Production) → 41 s1
+- [ ] Passkeys enabled in Supabase + RP ID `mathiesonfamily.app` confirmed (permanent) → 44
+- [ ] Supabase OAuth 2.1 server enabled → 43 s1a
+- [ ] `FINANCE_KEK` added to Vercel **Production only** → 42 s1
+- [ ] Dad + Dan each enrolled a passkey or authenticator app (after 44 ships) → 40 s4's migration
+- [ ] Applied to Meta's developer-connector program → not blocking; helps 43 with Muse
+- [ ] 2-step verification on the Supabase, Vercel, GitHub and Google accounts → not blocking; do soon
 
 **Shared pieces have exactly one owner:** strong-session UI and SQL → 44; the import-proposal module → 40 s5; chart dependency → 42 s2; property-page query refactor → 43 s1b, after 41 s1.
 
