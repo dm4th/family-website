@@ -5,6 +5,7 @@
 
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   date,
   index,
@@ -902,6 +903,109 @@ export const propertyReminders = pgTable(
 
 export type PropertyReminder = typeof propertyReminders.$inferSelect;
 export type NewPropertyReminder = typeof propertyReminders.$inferInsert;
+
+// ----------------------------------------------------------------------------
+// How-To Videos (PRD 41). The clip lives unlisted on the family YouTube
+// channel; this row is the video ID plus our metadata. Summary/steps/tags are
+// filled by slice 2 (human-approved) and served to agents by PRD 43.
+// ----------------------------------------------------------------------------
+export type VideoProcessingStatus = "processing" | "ready" | "failed";
+export type VideoTranscriptSource = "auto" | "manual";
+export type VideoSummaryStatus = "none" | "proposed" | "approved";
+export type VideoTimingTag =
+  | "arrival"
+  | "departure"
+  | "seasonal-open"
+  | "seasonal-close"
+  | "as-needed"
+  | "safety";
+
+export const propertyVideos = pgTable(
+  "property_videos",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id, { onDelete: "cascade" }),
+    youtubeId: text("youtube_id").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    processingStatus: text("processing_status")
+      .$type<VideoProcessingStatus>()
+      .notNull()
+      .default("ready"),
+    transcript: text("transcript"),
+    transcriptSource: text("transcript_source").$type<VideoTranscriptSource>(),
+    summary: text("summary"),
+    steps: jsonb("steps").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    timingTags: text("timing_tags")
+      .array()
+      .$type<VideoTimingTag[]>()
+      .notNull()
+      .default(sql`'{}'`),
+    equipment: text("equipment").array().notNull().default(sql`'{}'`),
+    summaryStatus: text("summary_status")
+      .$type<VideoSummaryStatus>()
+      .notNull()
+      .default("none"),
+    approvedBy: uuid("approved_by").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    addedBy: uuid("added_by").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    updatedBy: uuid("updated_by").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("property_videos_property_order_idx").on(
+      table.propertyId,
+      table.sortOrder,
+      table.createdAt,
+    ),
+    uniqueIndex("property_videos_property_id_youtube_id_key").on(
+      table.propertyId,
+      table.youtubeId,
+    ),
+  ],
+);
+
+export type PropertyVideo = typeof propertyVideos.$inferSelect;
+
+/** One audit row per site upload; also backs the per-user daily limit. */
+export const propertyVideoUploads = pgTable(
+  "property_video_uploads",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    propertyId: uuid("property_id").references(() => properties.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    fileSize: bigint("file_size", { mode: "number" }).notNull(),
+    youtubeId: text("youtube_id"),
+    startedAt: timestamp("started_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("property_video_uploads_user_started_idx").on(
+      table.userId,
+      table.startedAt,
+    ),
+  ],
+);
 
 // ----------------------------------------------------------------------------
 // Trust Document Vault (PRD 40, slice 1). The Advisory zone's document store:

@@ -5,6 +5,7 @@ export type RevisionEntity =
   | "profile"
   | "property_contact"
   | "property_reminder"
+  | "property_video"
   | "booking"
   | "album"
   | "photo"
