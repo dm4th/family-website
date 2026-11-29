@@ -178,7 +178,7 @@ Truly private video, editing or trimming, comments, and long-form family films (
 
 ### Not yet done (owner / post-merge)
 - **The first build step, the real test upload, couldn't be run from the build session**: there are no YouTube credentials outside Vercel Production. It becomes the first step after merge:
-  1. Add the redirect URI to the OAuth client, set `YOUTUBE_OAUTH_CLIENT_ID` / `_SECRET` / `YOUTUBE_CHANNEL_ID` (Production only) and redeploy.
+  1. Check that `NEXT_PUBLIC_SITE_URL` is `https://www.mathiesonfamily.app` in Vercel Production. The callback URI and the state cookie both depend on it matching the host the admin starts from. Add the redirect URI to the OAuth client, set `YOUTUBE_OAUTH_CLIENT_ID` / `_SECRET` / `YOUTUBE_CHANNEL_ID` (Production only) and redeploy.
   2. `/admin/youtube` → Connect the Channel → paste the token → redeploy.
   3. Upload a short clip from a property page; open its link in a signed-out browser and confirm it's **unlisted, not private**, and plays.
   4. That upload is also the **CORS check**. If the browser's PUT to the session URI is refused, fall back to the PRD's alternative (server mints a short-lived access token and the browser runs the whole resumable flow); it's a change confined to `startVideoUpload` and `resumable-upload.ts`. If the video comes back locked private, file the YouTube API audit form and use Paste a Link meanwhile.
