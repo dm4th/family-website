@@ -34,6 +34,7 @@ Write `is_strong_session()` against what's actually observed, and put the decode
 ## Verification recipe
 
 - Email-link-only session → `is_strong_session()` false. TOTP-completed → true. Passkey sign-in → true. After an admin reset → false until re-enrolled.
+- **Host check:** prod serves from `https://www.mathiesonfamily.app` (the apex redirects there). The RP ID `mathiesonfamily.app` covers both hosts, but Supabase's allowed origins must list the `www` origin exactly, or registration fails on prod. Test on the `www` host.
 - Passkey registration and sign-in work on iPhone Safari, Android Chrome, and desktop Chrome and Safari. An origin outside the RP ID fails cleanly.
 - `tsc`, `eslint` and `next build` must all pass.
 - **Beta fallback:** if the passkey API breaks, TOTP still yields a strong session, so nobody is locked out of a vault.
