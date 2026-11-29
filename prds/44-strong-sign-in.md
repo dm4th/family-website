@@ -1,7 +1,7 @@
 # 44 — Strong Sign-In (Passkeys + Authenticator App)
 
 **Phase**: 3 (foundation) · **Depends on**: nothing to build. **Owner actions before build:** enable passkeys in the Supabase dashboard and choose the **RP ID** (`mathiesonfamily.app`; it can't be changed later without breaking every enrolled passkey). Confirm TOTP MFA is enabled.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (split out 2026-11-28 from [42](42-personal-finance-vault.md) §1 during the build-plan pass, so one session owns the shared piece).
+**Status**: 🔍 **built 2026-11-29, in review (PR #69).** Not yet applied to prod. The on-device passkey checks in "Still to verify on a device" below are open and need the passkey test host. Signed off by Dan (PR #63 merged 2026-11-28).
 **Used by**: [40](40-trust-document-vault.md) slice 4 (two-factor on the trust vault), [42](42-personal-finance-vault.md) (every finance policy), and [43](43-agent-connector.md) (finance and trust opt-ins at consent require a strong session).
 **Parallel-safe with**: 41 and 43 slice 1. It adds an account-security page, a SQL helper and sign-in UI. It changes **no existing policy**. Consumers apply the helper in their own slices.
 
@@ -53,3 +53,116 @@ src/app/(auth)/login/…                           # "Sign in with a passkey"
 ## Out of scope
 
 Replacing email links entirely, phone/SMS factors (paid and weaker), and applying the helper to any table (that's the consumers' slices).
+
+---
+
+## Implementation (2026-11-29, PR #69)
+
+### What a strong session looks like (the "first build step")
+
+The build session had no passkey test host and no device, so the claims below were **read from the Supabase Auth server source** (`supabase/auth`, `master` on 2026-11-29: `internal/models/factor.go`, `amr.go`, `sessions.go`, `internal/tokens/service.go`, `internal/api/passkey_authentication.go`). They are **not yet observed on a real token**. Confirming them on the test host is the first item under "Still to verify on a device".
+
+| Question | Answer from the source |
+|---|---|
+| `amr` method for a passkey sign-in | `passkey` (`PasskeyLogin`), e.g. `"amr":[{"method":"passkey","timestamp":1764400000}]` |
+| Does a passkey sign-in yield `aal2`? | **No.** `IsAAL2Claim()` counts only `totp`, `mfa/phone`, `mfa/webauthn` and `mfa/recovery_code`. A passkey session is `aal1`, so the helper has to read `amr` itself. |
+| `amr` across token refresh | Kept. `amr` and `aal` are rebuilt from `auth.mfa_amr_claims` (rows keyed by session) on every token issue, including refresh. |
+| Authenticator app verified | `"aal":"aal2"`, and `amr` gains `{"method":"totp",...}`. |
+| OAuth server (43) agent tokens | Carry a `client_id` claim and the method `oauth_provider/authorization_code`. The helper returns false on either, so an agent token can never be strong, even if it somehow carried `aal2`. |
+
+### `public.is_strong_session()`
+
+Stable, security invoker, `search_path = ''`, executable by `authenticated` only. True only when all of these hold:
+
+1. an ordinary user token: `role = authenticated`, not anonymous, no `client_id`, no `oauth_provider/authorization_code` in `amr`;
+2. `aal = 'aal2'` **or** `amr` contains `passkey` (both `amr` shapes, objects and bare strings, are read);
+3. the token's `iat` is later than the account's last reset (see below). A missing `iat` is false.
+
+Consumers call it as `(select public.is_strong_session())` in their policies. **This PRD applies it to no table.**
+
+### Decisions made during the build
+
+- **A reset un-strongs tokens at once.** A reset deletes the account's sessions, but an access token already issued lives up to an hour. So resets are recorded in `security_events`, and the helper rejects any token issued before the latest reset. A lost device stops being strong the moment the admin clicks, not an hour later. The helper reads the caller's own event rows through the table's select policy, which is why it can stay security invoker.
+- **Recovery codes are ours, not Supabase's.** The Auth server has native recovery codes on `master`, but supabase-js 2.106.1 has no API for them and we can't tell whether the hosted project has them switched on. So: `strong_session_recovery_codes` holds SHA-256 hashes of 10 codes (`XXXXX-XXXXX`, 50 bits each), minted by `generate_recovery_codes()` (needs an `aal2` session) and shown once.
+- **What a recovery code does:** `redeem_recovery_code()` removes the owner's authenticator app and signs out their other sessions, so they can set up a new app. It does **not** make the session strong by itself, which keeps `is_strong_session()` a pure statement about the token. Five wrong codes in an hour lock redemption for that hour.
+- **Admin reset is a definer RPC, not a service-role key** (same reasoning as PRD 26). `admin_reset_strong_signin(uuid)` deletes the member's `auth.mfa_factors`, `auth.webauthn_credentials`, recovery codes and sessions, and writes a `security_events` row. It only deletes, so it grants the admin nothing. The roster shows what each member has enrolled (counts, via `admin_strong_signin_status()`) and offers **Reset Sign-In** only where there is something to reset.
+- **`security_events` rather than `revisions`**, because the helper needs to query it by user and time, and `revisions` is a field-diff log.
+- **The idle re-prompt is a screen lock.** `StrongSessionIdleGuard` unmounts the vault content after 15 minutes without a tap, key or scroll (tracked in `sessionStorage`, so a reload doesn't dodge it) and shows "Confirm it's you". It protects an open tab. It is not an authorization rule, and consumers must not treat it as one.
+- **A passkey step-up is a full passkey sign-in**, so it replaces the session. If the passkey picked belongs to a different account (shared family computer), the browser is signed out and sent to `/login` rather than switched silently.
+- **Login hierarchy:** the email link stays the primary button, because it works for everyone. "Sign In with a Passkey" sits below it, and is left off the invitation arrival (`?email=`), where the person can't have one yet.
+- **Guests** can reach `/account/*` (added to the guest allow-list in the middleware), since passkeys are offered to everyone.
+- **Enrolling an authenticator app signs out the member's other devices.** That is Supabase's behavior (it deletes the user's sessions below `aal2`), and the setup screen says so.
+
+### Key files
+
+```
+supabase/migrations/20261129000001_strong_session.sql   # helper, security_events, recovery codes, admin reset
+supabase/tests/prd44-strong-session.sql                 # 35-check negative suite
+src/lib/supabase/client.ts                              # experimental passkey flag on the browser client
+src/lib/auth/strong-session.ts                          # client-safe: confirm helpers, error copy, idle bookkeeping
+src/lib/auth/strong-session-server.ts                   # isStrongSession() (asks the database)
+src/components/auth/require-strong-session.tsx          # <RequireStrongSession> server boundary
+src/components/auth/confirm-identity.tsx                # "Confirm it's you" panel
+src/components/auth/strong-session-idle-guard.tsx       # 15-minute idle re-prompt
+src/app/(app)/account/security/                         # Sign-In Security page
+src/app/(auth)/login/login-form.tsx                     # "Sign In with a Passkey"
+src/app/(app)/admin/{actions.ts,members-section.tsx,page.tsx}   # Reset Sign-In
+```
+
+### How a consumer uses it (40 s4, 42, 43)
+
+```sql
+-- in the consumer's own migration
+create policy "trust_documents: strong session" on public.trust_documents
+  as restrictive for all to authenticated
+  using ((select public.is_strong_session()))
+  with check ((select public.is_strong_session()));
+```
+
+```tsx
+// in the vault page
+<RequireStrongSession>
+  <VaultContents />
+</RequireStrongSession>
+```
+
+The boundary never renders its children for a weak session, so no vault query runs. RLS is still the guarantee.
+
+### Verification done
+
+- `tsc`, `eslint` and `next build` pass.
+- The negative suite passes 35 of 35 against a local Postgres 16 with stand-ins for the `auth` schema (`auth.jwt()`, `auth.uid()`, `auth.sessions`, `auth.mfa_factors`, `auth.webauthn_credentials`). It has **not** been run against a real Supabase database. Output is in the PR.
+- The login page renders, and the passkey button fails cleanly with a plain-language message when the ceremony can't complete.
+
+### Still to verify on a device (needs the passkey test host)
+
+These need Dan to point a subdomain at this branch and add it to Supabase's allowed origins (see Verification recipe). Nothing below could be checked from the build container.
+
+1. **Decode a real passkey token** and confirm `amr` contains `passkey` and `aal` is `aal1`. If the hosted Auth version differs from `master`, adjust the helper.
+2. **Confirm the enrollment gap below on the real project**, then decide how to close it (see "Open decision for Dan").
+3. **Do the definer functions have rights on `auth.mfa_factors` and `auth.webauthn_credentials` in prod?** PRD 26's `revoke_user_sessions()` already deletes from `auth.sessions` this way, but the passkey table is new. Run the negative suite against a Supabase branch or the prod database before relying on admin reset.
+4. The full walk: register and sign in with a passkey on iPhone Safari, Android Chrome, desktop Chrome and Safari, on the `www` host; TOTP enroll, step-up, recovery code, and admin reset end to end.
+5. After merge, remove the test subdomain from Vercel and from Supabase's allowed origins.
+
+### Open decision for Dan: first enrollment is only as strong as the inbox
+
+Found while reading the Auth server source, and it affects what "strong" is worth:
+
+- Supabase lets a session at `aal1` (an email link) **enroll an authenticator app when the account has none**, and **register a passkey when the account has no authenticator app** (`requirePasskeyManagementAAL` only demands `aal2` "when MFA is enabled").
+- So for an account with **no authenticator app**, including one that has passkeys, someone who gets into the member's email can sign in by link, add their own passkey or authenticator app, and come back strong. `is_strong_session()` can't tell their passkey from the member's.
+- For an account **with an authenticator app**, the gap is closed: adding a factor, adding or removing a passkey, and removing the app all need `aal2`.
+
+What this means in practice: **the authenticator app is what protects a vault account. A passkey alone is convenient but does not stop an inbox takeover.** The Sign-In Security page says this plainly to anyone who has a passkey and no app, and the copy makes no "safe even if your email is compromised" claim.
+
+Options, for a decision before 40 s4 or 42 rely on the helper (44 itself changes no policy, so merging it is safe):
+
+1. **Require the authenticator app for vault users.** Change the owner action from "a passkey or authenticator app" to "an authenticator app (a passkey as well if you like)". The helper could enforce it by counting a passkey as strong only when the account also has a verified app. Smallest change; costs the "passkey only" convenience.
+2. **Cooling-off.** A newly added passkey or app doesn't count as strong for a day or two unless it was added from a strong session, and the member gets an email when one is added. Keeps passkey-only accounts, but the first enrollment waits too and it needs a definer helper that reads the `auth` tables.
+3. **Accept it** for accounts without an app, on the grounds that enrollment is announced by email.
+
+Recommendation: option 1, plus the enrollment email from Follow-ups.
+
+### Follow-ups
+
+- Email the member when a passkey or authenticator app is added or reset (Supabase has a notification setting for factor enrollment; not switched on here).
+- If Supabase's native recovery codes reach supabase-js, consider moving to them and dropping `strong_session_recovery_codes`.

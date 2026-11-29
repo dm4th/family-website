@@ -162,6 +162,25 @@ export async function setMemberActivation(
   revalidatePath("/family");
 }
 
+/**
+ * Lost-device reset (PRD 44): remove a member's passkeys, authenticator app
+ * and recovery codes, and sign them out everywhere, so they can enroll again.
+ * The admin-guarded SECURITY DEFINER RPC is the authority and writes the
+ * `security_events` audit row. It only deletes: resetting someone gives the
+ * admin no access to that person's account or to any vault.
+ */
+export async function resetStrongSignIn(profileId: string) {
+  const { supabase } = await requireAdmin();
+  const { error } = await supabase.rpc("admin_reset_strong_signin", {
+    p_user_id: profileId,
+  });
+  if (error) {
+    console.error("admin_reset_strong_signin failed", error);
+    throw new Error("The reset didn't go through. Please try again.");
+  }
+  revalidatePath("/admin");
+}
+
 // ============================================================================
 // Invitations
 // ============================================================================

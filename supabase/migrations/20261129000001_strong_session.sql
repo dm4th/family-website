@@ -1,0 +1,435 @@
+-- Family Trust Portal — Strong Sign-In (PRD 44)
+--
+-- The site signs people in with emailed links, so a member's inbox is the key
+-- to their account. The trust vault (40 s4), the finance vault (42) and the
+-- agent connector's vault opt-ins (43) all need to know "did this person prove
+-- it's them with something stronger than their inbox?". This migration is that
+-- one shared answer. It changes NO existing policy: consumers apply
+-- is_strong_session() in their own slices.
+--
+-- What it adds:
+--
+--   1. security_events — a small audit table for resets and recovery-code use.
+--   2. is_strong_session() — THE predicate. Stable, security invoker.
+--   3. Recovery codes — 10 one-time codes for a lost authenticator app
+--      (table + generate / redeem / remaining RPCs).
+--   4. Admin reset — a site admin clears a member's authenticator app and
+--      passkeys when a device is lost. It only deletes: it grants the admin
+--      nothing.
+--
+-- HOW a session becomes strong (from the Supabase Auth server source, see the
+-- PRD's Implementation section for the claims):
+--   * Authenticator app (TOTP) verified  -> JWT `aal` = 'aal2'.
+--   * Passkey sign-in                    -> JWT `amr` contains method 'passkey'
+--     (`aal` stays 'aal1': Auth does not count a passkey as an AAL2 claim, so
+--     the helper must read `amr` itself).
+--   `amr` is rebuilt from auth.mfa_amr_claims on every token issue, so both
+--   signals survive token refresh for the life of the session.
+--
+-- WHY definer RPCs for the privileged writes: same reasoning as PRD 26's
+-- revoke_user_sessions(). The app has no service-role key in its runtime, and
+-- this is not the change to introduce one.
+
+set search_path = public, extensions;
+
+-- ============================================================================
+-- 1. security_events: who reset what, and when.
+--
+--    Written only by the SECURITY DEFINER functions below (no insert policy,
+--    and the write privileges are revoked). A member can read their own rows;
+--    a site admin can read all. is_strong_session() reads the caller's own
+--    rows through that select policy to invalidate tokens issued before a
+--    reset.
+-- ============================================================================
+create table public.security_events (
+  id uuid primary key default gen_random_uuid(),
+  -- The account the event is about.
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  -- Who did it. Null for self-service events after the actor is deleted.
+  actor_id uuid references public.profiles (id) on delete set null,
+  event text not null check (event in (
+    'admin_reset',              -- an admin cleared this account's strong sign-in
+    'recovery_reset',           -- the owner used a recovery code
+    'recovery_code_failed',     -- a wrong recovery code was entered
+    'recovery_codes_generated'  -- a fresh set of codes was issued
+  )),
+  -- Counts only (e.g. how many passkeys were removed). Never secrets.
+  detail jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index security_events_user_created_idx
+  on public.security_events (user_id, created_at desc);
+
+alter table public.security_events enable row level security;
+
+create policy "security_events: read own or admin" on public.security_events
+  for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_admin()));
+
+create policy "security_events: active only" on public.security_events
+  as restrictive for all to authenticated
+  using (public.is_active()) with check (public.is_active());
+
+revoke all on public.security_events from anon, authenticated;
+grant select on public.security_events to authenticated;
+
+-- ============================================================================
+-- 2. is_strong_session(): the single predicate every vault policy calls.
+--
+--    True only when ALL of these hold for the caller's JWT:
+--      * it is an ordinary signed-in user token: role 'authenticated', not
+--        anonymous, and NOT issued to an OAuth client. Supabase's OAuth 2.1
+--        server (PRD 43) stamps `client_id` on every agent token and records
+--        the method 'oauth_provider/authorization_code'; either one makes this
+--        false, so an agent can never satisfy the helper by accident. Agents
+--        reach a vault only through 43's explicit opt-ins.
+--      * `aal` = 'aal2' (authenticator app verified) OR `amr` holds a
+--        'passkey' entry. `amr` is read in both shapes Auth can emit: objects
+--        ({"method": "passkey", "timestamp": ...}) and bare strings.
+--      * the token was issued AFTER the account's last reset. A reset deletes
+--        the sessions (no refresh), but an access token already in the wild
+--        lives up to an hour; this closes that window immediately. A lost
+--        device's token stops being strong the moment the admin clicks.
+--
+--    Security INVOKER on purpose: it reads only the caller's own JWT and the
+--    caller's own security_events rows (allowed by the select policy above).
+--    Fail closed: any missing claim yields false.
+--
+--    Use it in policies as `(select public.is_strong_session())` so Postgres
+--    evaluates it once per statement.
+-- ============================================================================
+create or replace function public.is_strong_session()
+returns boolean
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with claims as (
+    select coalesce((select auth.jwt()), '{}'::jsonb) as j
+  ),
+  methods as (
+    select case jsonb_typeof(e.value)
+             when 'object' then e.value ->> 'method'
+             when 'string' then e.value #>> '{}'
+           end as method
+      from claims,
+           lateral jsonb_array_elements(
+             case when jsonb_typeof(claims.j -> 'amr') = 'array'
+                  then claims.j -> 'amr'
+                  else '[]'::jsonb
+             end
+           ) as e(value)
+  )
+  select coalesce(
+    (select auth.uid()) is not null
+    and claims.j ->> 'role' = 'authenticated'
+    and coalesce(claims.j ->> 'is_anonymous', 'false') = 'false'
+    and coalesce(claims.j ->> 'client_id', '') = ''
+    and not exists (
+      select 1 from methods
+       where method = 'oauth_provider/authorization_code'
+    )
+    and (
+      claims.j ->> 'aal' = 'aal2'
+      or exists (select 1 from methods where method = 'passkey')
+    )
+    and jsonb_typeof(claims.j -> 'iat') = 'number'
+    and not exists (
+      select 1
+        from public.security_events se
+       where se.user_id = (select auth.uid())
+         and se.event in ('admin_reset', 'recovery_reset')
+         and se.created_at > to_timestamp((claims.j ->> 'iat')::double precision)
+    ),
+    false
+  )
+  from claims;
+$$;
+
+revoke all on function public.is_strong_session() from public;
+grant execute on function public.is_strong_session() to authenticated;
+
+-- ============================================================================
+-- 3. Recovery codes for the authenticator app.
+--
+--    Ten one-time codes, shown once at enrollment. Only SHA-256 hashes are
+--    stored (the codes are 50 bits of randomness, and redemption is rate
+--    limited, so a slow password hash buys nothing here).
+--
+--    What a code DOES: it removes the owner's authenticator-app factor so they
+--    can set up a new one, and signs out their other sessions. It does not by
+--    itself make the session strong. That keeps is_strong_session() a pure
+--    statement about the JWT, and means a code is worth exactly "a second
+--    factor for re-enrollment", nothing more.
+--
+--    No policies on the table: it is reachable only through the definer
+--    functions below.
+-- ============================================================================
+create table public.strong_session_recovery_codes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  code_hash text not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index strong_session_recovery_codes_user_idx
+  on public.strong_session_recovery_codes (user_id);
+
+alter table public.strong_session_recovery_codes enable row level security;
+revoke all on public.strong_session_recovery_codes from anon, authenticated;
+
+-- Issue a fresh set of 10 codes, replacing any earlier set. Requires an
+-- authenticator-verified session (aal2) that is still strong, so an
+-- inbox-only session can never mint codes. Returns the plaintext ONCE.
+create or replace function public.generate_recovery_codes()
+returns text[]
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_alphabet constant text := 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';  -- no I L O 0 1
+  v_codes text[] := '{}';
+  v_code text;
+  v_bytes bytea;
+begin
+  if v_uid is null or not public.is_active() then
+    raise exception 'Not signed in' using errcode = '42501';
+  end if;
+  if not public.is_strong_session()
+     or coalesce((select auth.jwt()) ->> 'aal', '') <> 'aal2' then
+    raise exception 'Confirm a code from your authenticator app first'
+      using errcode = '42501';
+  end if;
+
+  delete from public.strong_session_recovery_codes where user_id = v_uid;
+
+  for i in 1..10 loop
+    v_bytes := extensions.gen_random_bytes(10);
+    v_code := '';
+    for k in 0..9 loop
+      -- 31 symbols; the slight modulo bias on a 256-value byte is immaterial
+      -- at this length with rate-limited redemption.
+      v_code := v_code
+        || substr(v_alphabet, (get_byte(v_bytes, k) % 31) + 1, 1);
+      if k = 4 then v_code := v_code || '-'; end if;
+    end loop;
+    v_codes := v_codes || v_code;
+    insert into public.strong_session_recovery_codes (user_id, code_hash)
+    values (
+      v_uid,
+      encode(extensions.digest(replace(v_code, '-', ''), 'sha256'), 'hex')
+    );
+  end loop;
+
+  insert into public.security_events (user_id, actor_id, event)
+  values (v_uid, v_uid, 'recovery_codes_generated');
+
+  return v_codes;
+end;
+$$;
+
+revoke all on function public.generate_recovery_codes() from public;
+grant execute on function public.generate_recovery_codes() to authenticated;
+
+-- How many unused codes the caller has left.
+create or replace function public.recovery_codes_remaining()
+returns integer
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select count(*)::integer
+    from public.strong_session_recovery_codes
+   where user_id = (select auth.uid())
+     and used_at is null;
+$$;
+
+revoke all on function public.recovery_codes_remaining() from public;
+grant execute on function public.recovery_codes_remaining() to authenticated;
+
+-- Redeem one code. On a match: burn it, remove the caller's authenticator-app
+-- factors, sign out their OTHER sessions, record the event, return true.
+-- On a miss: record the failure and return false (returning rather than
+-- raising, so the failure row commits). Five misses in an hour locks
+-- redemption for the rest of that hour.
+create or replace function public.redeem_recovery_code(p_code text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+  v_session uuid;
+  v_hash text;
+  v_id uuid;
+  v_factors integer;
+begin
+  if v_uid is null or not public.is_active() then
+    raise exception 'Not signed in' using errcode = '42501';
+  end if;
+
+  if (select count(*)
+        from public.security_events
+       where user_id = v_uid
+         and event = 'recovery_code_failed'
+         and created_at > now() - interval '1 hour') >= 5 then
+    raise exception 'Too many attempts. Try again in an hour.'
+      using errcode = '42501';
+  end if;
+
+  v_hash := encode(
+    extensions.digest(
+      upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g')),
+      'sha256'
+    ),
+    'hex'
+  );
+
+  update public.strong_session_recovery_codes
+     set used_at = now()
+   where id = (
+           select id
+             from public.strong_session_recovery_codes
+            where user_id = v_uid
+              and used_at is null
+              and code_hash = v_hash
+            limit 1
+            for update
+         )
+  returning id into v_id;
+
+  if v_id is null then
+    insert into public.security_events (user_id, actor_id, event)
+    values (v_uid, v_uid, 'recovery_code_failed');
+    return false;
+  end if;
+
+  delete from auth.mfa_factors where user_id = v_uid;
+  get diagnostics v_factors = row_count;
+
+  begin
+    v_session := nullif((select auth.jwt()) ->> 'session_id', '')::uuid;
+  exception when others then
+    v_session := null;
+  end;
+  delete from auth.sessions
+   where user_id = v_uid
+     and (v_session is null or id <> v_session);
+
+  insert into public.security_events (user_id, actor_id, event, detail)
+  values (v_uid, v_uid, 'recovery_reset',
+          jsonb_build_object('factors_removed', v_factors));
+
+  return true;
+end;
+$$;
+
+revoke all on function public.redeem_recovery_code(text) from public;
+grant execute on function public.redeem_recovery_code(text) to authenticated;
+
+-- ============================================================================
+-- 4. Admin reset (lost device).
+--
+--    Removes the target's authenticator-app factors, passkeys and recovery
+--    codes, deletes their sessions so nothing can refresh, and records the
+--    event (which also un-strongs any access token still in the wild, see
+--    is_strong_session above). The member signs in again by email link and
+--    enrolls afresh.
+--
+--    It only deletes. Nothing here lets the admin read a vault or act as the
+--    member: an admin still needs their OWN strong session and their OWN
+--    grants in each consumer's policy.
+--
+--    Passkeys live in auth.webauthn_credentials. That table is reached through
+--    dynamic SQL guarded by to_regclass so this migration applies cleanly on a
+--    database whose Auth version predates passkeys.
+-- ============================================================================
+create or replace function public.admin_reset_strong_signin(p_user_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := (select auth.uid());
+  v_factors integer := 0;
+  v_passkeys integer := 0;
+  v_detail jsonb;
+begin
+  if v_actor is null or not public.is_active() or not public.is_admin() then
+    raise exception 'Admin only' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.profiles where id = p_user_id) then
+    raise exception 'No such member' using errcode = 'P0002';
+  end if;
+
+  delete from auth.mfa_factors where user_id = p_user_id;
+  get diagnostics v_factors = row_count;
+
+  if to_regclass('auth.webauthn_credentials') is not null then
+    execute 'delete from auth.webauthn_credentials where user_id = $1'
+      using p_user_id;
+    get diagnostics v_passkeys = row_count;
+  end if;
+
+  delete from public.strong_session_recovery_codes where user_id = p_user_id;
+  delete from auth.sessions where user_id = p_user_id;
+
+  v_detail := jsonb_build_object(
+    'factors_removed', v_factors,
+    'passkeys_removed', v_passkeys
+  );
+  insert into public.security_events (user_id, actor_id, event, detail)
+  values (p_user_id, v_actor, 'admin_reset', v_detail);
+
+  return v_detail;
+end;
+$$;
+
+revoke all on function public.admin_reset_strong_signin(uuid) from public;
+grant execute on function public.admin_reset_strong_signin(uuid) to authenticated;
+
+-- What each member has enrolled, for the admin roster (so the reset button
+-- only appears where there is something to reset). Counts only.
+create or replace function public.admin_strong_signin_status()
+returns table (user_id uuid, has_authenticator boolean, passkey_count integer)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if (select auth.uid()) is null or not public.is_active()
+     or not public.is_admin() then
+    raise exception 'Admin only' using errcode = '42501';
+  end if;
+
+  if to_regclass('auth.webauthn_credentials') is not null then
+    return query execute $q$
+      select p.id,
+             exists (select 1 from auth.mfa_factors f
+                      where f.user_id = p.id and f.status = 'verified'),
+             (select count(*)::integer from auth.webauthn_credentials w
+               where w.user_id = p.id)
+        from public.profiles p
+    $q$;
+  else
+    return query
+      select p.id,
+             exists (select 1 from auth.mfa_factors f
+                      where f.user_id = p.id and f.status = 'verified'),
+             0
+        from public.profiles p;
+  end if;
+end;
+$$;
+
+revoke all on function public.admin_strong_signin_status() from public;
+grant execute on function public.admin_strong_signin_status() to authenticated;

@@ -56,6 +56,12 @@ export const HELP_SECTIONS: HelpSection[] = [
           "No passwords to remember. Enter your email and we send you a link to tap. The link only works for you, and only for a little while, so if it expires just ask for a new one. You can also sign in with Google.",
       },
       {
+        name: "Sign-In Security",
+        where: "top-right menu -> Sign-In Security",
+        description:
+          "Add a passkey and you can sign in with Face ID, your fingerprint or your screen lock, with no email link to wait for. An authenticator app on your phone is the backup, and the private areas of the site ask for one or the other. If you lose a device, ask a family administrator to reset it for you.",
+      },
+      {
         name: "Your Profile",
         where: "top-right menu -> Edit Profile",
         description:

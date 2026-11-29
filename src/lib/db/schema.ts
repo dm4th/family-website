@@ -1116,3 +1116,57 @@ export const trustAnnotations = pgTable(
 
 export type TrustAnnotation = typeof trustAnnotations.$inferSelect;
 export type NewTrustAnnotation = typeof trustAnnotations.$inferInsert;
+
+// ============================================================================
+// Strong sign-in (PRD 44). Mirrors 20261129000001_strong_session.sql.
+// Both tables are written only by SECURITY DEFINER functions.
+// ============================================================================
+
+export type SecurityEventKind =
+  | "admin_reset"
+  | "recovery_reset"
+  | "recovery_code_failed"
+  | "recovery_codes_generated";
+
+export const securityEvents = pgTable(
+  "security_events",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    event: text("event").$type<SecurityEventKind>().notNull(),
+    detail: jsonb("detail").notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("security_events_user_created_idx").on(
+      table.userId,
+      table.createdAt.desc(),
+    ),
+  ],
+);
+
+export const strongSessionRecoveryCodes = pgTable(
+  "strong_session_recovery_codes",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    /** SHA-256 hex of the code. The plaintext is shown once and never stored. */
+    codeHash: text("code_hash").notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("strong_session_recovery_codes_user_idx").on(table.userId),
+  ],
+);
