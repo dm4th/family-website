@@ -84,7 +84,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 
 **Owner actions** (Dan ticks these, or tells a session to; a line that needs an unticked action isn't pickable):
 - [x] YouTube Brand channel + Google Cloud project (YouTube Data API, OAuth consent screen published to Production) → 41 s1
-- [x] Passkeys enabled in Supabase + RP ID `mathiesonfamily.app` confirmed (permanent) → 44 (done 2026-11-28; allowed origins must include `https://www.mathiesonfamily.app`, the host prod actually serves from)
+- [x] Passkeys enabled in Supabase + RP ID `mathiesonfamily.app` confirmed (permanent) → 44 (done 2026-11-28; origins are `https://www.mathiesonfamily.app` and the apex. Localhost isn't allowed, so 44 tests passkeys on a branch subdomain; see PRD 44 Host check)
 - [x] Supabase OAuth 2.1 server enabled → 43 s1a
 - [ ] `FINANCE_KEK` added to Vercel **Production only** → 42 s1
 - [ ] Dad + Dan each enrolled a passkey or authenticator app (after 44 ships) → 40 s4's migration
