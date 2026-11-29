@@ -1,7 +1,7 @@
 # 41 — How-To Videos
 
 **Phase**: 2 · **Depends on**: nothing to build. Agent access comes through [43](43-agent-connector.md).
-**Status**: 🔨 **slice 1 built (PR #70), in review.** Migration not yet applied to prod. Slice 2 (transcripts and approved summaries) follows. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
+**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. Slice 2 (transcripts and approved summaries) follows. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
 **Parallel-safe with**: most PRDs. It adds one table and a section on the property detail page. **Merge slice 1 before [43](43-agent-connector.md) slice 1b starts**, because 1b refactors property-page queries. **Owner actions before slice 1:** create the YouTube Brand channel and the Google Cloud project (YouTube Data API, OAuth consent screen published to Production), and turn on 2-step verification for both Google accounts.
 
 ---
