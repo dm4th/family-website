@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { formatLongDate } from "@/lib/dates";
 
 export type StorySummary = {
   id: string;
@@ -9,19 +10,11 @@ export type StorySummary = {
   snippet: string | null;
 };
 
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
-
 /** "Recorded March 3, 2026" from an ISO timestamp; "" if unknown. */
 function recordedLabel(iso: string | null): string {
   if (!iso) return "";
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return "";
-  const [, y, mo, d] = m.map(Number) as unknown as [string, number, number, number];
-  const month = MONTHS[mo - 1];
-  return month ? `Recorded ${month} ${d}, ${y}` : "";
+  const label = formatLongDate(iso);
+  return label ? `Recorded ${label}` : "";
 }
 
 /**

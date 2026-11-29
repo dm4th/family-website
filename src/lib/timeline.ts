@@ -2,6 +2,8 @@
 // fetches + signs) and the client view (which groups, filters, and renders). No
 // React, no server imports. The dataset is small, so grouping is a plain sort.
 
+import { formatLongDate } from "@/lib/dates";
+
 export type TimelinePerson = {
   id: string;
   displayName: string;
@@ -44,21 +46,14 @@ export function parseYear(exact: string | null, circa: string | null): number | 
   return null;
 }
 
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
-
 /** "July 4, 1968" for an exact date, the circa phrase for a fuzzy one, else the year. */
 export function dateLabel(
   exact: string | null,
   circa: string | null,
   year: number,
 ): string {
-  if (exact) {
-    const [y, m, d] = exact.split("-").map(Number);
-    if (y && m && d && MONTHS[m - 1]) return `${MONTHS[m - 1]} ${d}, ${y}`;
-  }
+  const exactLabel = formatLongDate(exact);
+  if (exactLabel) return exactLabel;
   if (circa && circa.trim()) return circa.trim();
   return String(year);
 }

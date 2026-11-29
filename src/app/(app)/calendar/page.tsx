@@ -12,6 +12,7 @@ import { SubscribeToCalendar } from "@/components/subscribe-to-calendar";
 
 import { MonthCalendar, type CalendarBand } from "../properties/[slug]/calendar/_components/month-calendar";
 import { expandOccurrences } from "@/lib/reminders";
+import { formatStayRange } from "@/lib/dates";
 import type { ReminderRecurrence } from "@/lib/db/schema";
 
 export const dynamic = "force-dynamic";
@@ -201,7 +202,7 @@ export default async function UnifiedCalendarPage() {
                         {propertyName.get(b.property_id)}
                       </Link>{" "}
                       <span className="text-foreground-subtle">
-                        · arrive {b.start_date}, depart {b.end_date}
+                        · {formatStayRange(b.start_date, b.end_date)}
                       </span>
                     </p>
                     <p className="mt-1 text-xs text-foreground-subtle">

@@ -13,6 +13,7 @@ import {
   setMemberActivation,
   type MemberActionState,
 } from "./actions";
+import { ROLE_LABELS } from "@/lib/role-labels";
 
 const initial: MemberActionState = { status: "idle" };
 
@@ -116,9 +117,9 @@ function MemberRowEditor({
           disabled={isPending || isSelf}
           className="h-8 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          <option value="admin">admin</option>
-          <option value="member">member</option>
-          <option value="guest">guest</option>
+          <option value="admin">{ROLE_LABELS.admin}</option>
+          <option value="member">{ROLE_LABELS.member}</option>
+          <option value="guest">{ROLE_LABELS.guest}</option>
         </select>
         <Button
           type="submit"

@@ -9,6 +9,7 @@ import { InlineEditable } from "@/components/authoring/inline-editable";
 import { updateStory } from "../actions";
 import { StoryFields, type AlbumOption, type EventOption } from "../story-fields";
 import { DeleteStory } from "./delete-story";
+import { formatLongDate } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -31,16 +32,9 @@ type RawStory = {
   story_people: { person_id: string; people: PersonEmbed | PersonEmbed[] }[];
 };
 
-const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
 function recordedLabel(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  if (!m) return "";
-  const [, y, mo, d] = m.map(Number) as unknown as [string, number, number, number];
-  const month = MONTHS[mo - 1];
-  return month ? `Recorded ${month} ${d}, ${y}` : "";
+  const label = formatLongDate(iso);
+  return label ? `Recorded ${label}` : "";
 }
 
 export default async function StoryDetailPage({ params }: { params: Params }) {

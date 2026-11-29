@@ -216,7 +216,7 @@ export function PropertyEditForm({
           {state.status === "error"
             ? state.message
             : state.status === "saved"
-              ? "Saved. Logged to revisions."
+              ? "Saved."
               : null}
         </FormStatus>
         <Button type="submit" disabled={isPending}>

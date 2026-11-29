@@ -17,6 +17,7 @@ import {
   sendInviteMagicLink,
   type InvitationActionState,
 } from "./actions";
+import { ROLE_LABELS, roleLabel } from "@/lib/role-labels";
 
 const initial: InvitationActionState = { status: "idle" };
 
@@ -89,9 +90,9 @@ export function InvitationsSection({
               onChange={(e) => setRole(e.target.value)}
               className="h-9 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
             >
-              <option value="member">member</option>
-              {isAdmin && <option value="admin">admin</option>}
-              <option value="guest">guest</option>
+              <option value="member">{ROLE_LABELS.member}</option>
+              {isAdmin && <option value="admin">{ROLE_LABELS.admin}</option>}
+              <option value="guest">{ROLE_LABELS.guest}</option>
             </select>
           </div>
           <div>
@@ -193,7 +194,7 @@ export function InvitationsSection({
           {state.status === "created"
             ? state.emailed
               ? `Invitation sent to ${state.email}. They'll get an email explaining how to join, and they need to sign in with that same address.`
-              : `Invitation created for ${state.email}, but the email couldn't be sent. Use "Email Magic Link" below, or send them the site address yourself and tell them to sign in with that exact email.`
+              : `Invitation created for ${state.email}, but the email couldn't be sent. Use "Email Sign-In Link" below, or send them the site address yourself and tell them to sign in with that exact email.`
             : state.status === "error"
               ? state.message
               : null}
@@ -234,7 +235,7 @@ function InvitationRowItem({ invitation }: { invitation: InvitationRow }) {
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="text-sm text-foreground">{invitation.email}</span>
           <span className="text-xs text-foreground-subtle">
-            role: {invitation.role}
+            {roleLabel(invitation.role)}
           </span>
         </div>
         <div className="mt-1 flex items-center gap-2 text-xs text-foreground-subtle">
@@ -257,9 +258,9 @@ function InvitationRowItem({ invitation }: { invitation: InvitationRow }) {
                 try {
                   await sendInviteMagicLink(invitation.id);
                   router.refresh();
-                  toast.success(`Magic link sent to ${invitation.email}.`);
+                  toast.success(`Sign-in link sent to ${invitation.email}.`);
                 } catch (err) {
-                  toast.error("Couldn't send the magic link", {
+                  toast.error("Couldn't send the sign-in link", {
                     description:
                       err instanceof Error ? err.message : undefined,
                   });
@@ -267,7 +268,7 @@ function InvitationRowItem({ invitation }: { invitation: InvitationRow }) {
               });
             }}
           >
-            {sendPending ? "Sending…" : "Email Magic Link"}
+            {sendPending ? "Sending…" : "Email Sign-In Link"}
           </Button>
           <ConfirmButton
             triggerVariant="ghost"

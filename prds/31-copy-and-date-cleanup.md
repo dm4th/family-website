@@ -1,7 +1,7 @@
 # 31 — Copy & Date-Format Cleanup
 
 **Phase**: 6 (usability polish) · **Depends on**: nothing structural
-**Status**: 🟢 ready — small, high-comfort polish. Its own session/branch.
+**Status**: 🔍 built, in review (2026-11-28, branch `claude/charming-carson-fnhie2`). `tsc` + `eslint` + `next build` green; 23/23 date checks. **One owner step left:** the generation data backfill (see Implementation).
 **Parallel-safe with**: 25, 26, 27, 28, 29. Owns **display formatting in server pages** + **static copy** + a NEW `src/lib/dates.ts`. Stays out of the client interaction components 30 owns; if both must edit an `admin/*` file, 30 takes the child client component and 31 takes the server page — coordinate on the seam.
 
 ---
@@ -67,3 +67,39 @@ src/components/invitations-section.tsx            # "sign-in link" + friendly ro
 - [ ] No em-dashes reintroduced; Title Case / sentence case per the standing rules.
 - [ ] "revisions" and inconsistent "magic link" wording gone.
 - [ ] Existing members show a real generation (data fixed, not just the heading hidden).
+
+## Implementation (2026-11-28)
+
+Built four months after the PRD was written. Every finding was still in the code, and the date duplication had grown from three copies to five (stories had picked up two more hand-rolled month arrays). **No migration, no new dependency.**
+
+### Key files
+- **`src/lib/dates.ts`** (new). The one formatter for member-facing dates. It parses `YYYY-MM-DD` by hand instead of using `new Date()`, so ancestors' years (below 100, pre-1900) and the viewer's timezone can't shift a day.
+  - `formatLongDate`: "July 4, 1968". Used by the archive, timeline, and story "Recorded …" lines.
+  - `formatShortDate`: "Jul 4". Used by the booking form summary.
+  - `formatStayRange`: first night to last night, because `end_date` is exclusive. Gives "Jun 14 – 20, 2026", "Jun 28 – Jul 3, 2026", "Dec 28, 2026 – Jan 2, 2027", or "Jun 14, 2026" for one night. Used by the property calendar, `/calendar`, and the `/admin` pending queue.
+  - `formatMonthDay` / `formatPeakWindow`: "June 1 – August 31" for the property calendar's Peak windows panel.
+- **`evals/dates/format-check.mts`** (new). 23 checks covering month/year boundaries, checkout on the 1st, leap and non-leap February, pre-1900 and two-digit years, fallbacks, and no em-dash. Run with `npx tsx evals/dates/format-check.mts`.
+- **`src/lib/role-labels.ts`** (new). Maps `member` / `admin` / `guest` to "Family member" / "Admin" / "Guest (one home)". The enum is still the submitted value. Used by the invite role dropdown, the pending-invitation list (it used to print `role: member`), and the admin members role select.
+- **Copy:**
+  - "Saved. Logged to revisions." is now "Saved." (`inline-editable.tsx` default, `property-edit-form.tsx`).
+  - "magic link" is now "sign-in link" everywhere it is user-facing: `/invite` intro, `/admin` description, the invitation button (**Email Sign-In Link**), and its toasts and error.
+  - `GENERATION_UNSET_LABEL` is now "Generation not yet set" (sentence case, quieter).
+
+### Decisions made during the build
+- **Ranges use an en-dash ("–"), not "→".** This matches the PRD's examples and how a person writes a range. Em-dashes are still banned. The property calendar changed from "Jun 14 → 20, 2026" to "Jun 14 – 20, 2026".
+- **`/calendar` used to say "arrive X, depart Y" (checkout day). It now shows nights**, the same as the property calendar. This was the PRD's ask, and it removes the one place that described a stay differently.
+- The booking form keeps its own `fromIso`/`nightCount` helpers. Those do calendar math for the selection, not display formatting.
+
+### Owner step: generation backfill (data, not code)
+This session has no prod database access. Run it in the Supabase SQL editor:
+```sql
+select id, full_name, generation from profiles where generation is null and role <> 'guest';
+-- then, per row, using the top-anchored scheme in src/lib/generations.ts (GENERATION_HINT):
+-- update profiles set generation = <n> where id = '<id>';
+```
+Verify: `/family` shows no "Generation not yet set" section for existing members.
+
+### Follow-ups (not done, out of scope)
+- A few admin/utility spots still use `toLocaleDateString()` on timestamps: the feedback list, invitation "expires", the intake documents panel, and the home-page date line. They show locale dates, not raw ISO, so they weren't in scope. Move them onto `lib/dates.ts` with a local-timezone timestamp formatter if we want one voice everywhere.
+- Booking emails (`src/lib/email/booking-emails.ts`) keep their own `Intl` formatters. They're unchanged and correct, so they were left alone.
+- No live walk yet (no prod session here). Reviewer: check `/calendar`, `/admin` pending, a property calendar's Peak windows, `/invite`, and an inline-edit save.

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { canManageProperty } from "@/lib/property-auth";
 import { resolveViewer } from "@/lib/guest";
 import { buildIcsFeedLinks, getSiteOrigin } from "@/lib/ics";
+import { formatPeakWindow, formatStayRange } from "@/lib/dates";
 import {
   Eyebrow,
   LedgerPanel,
@@ -41,35 +42,6 @@ type BookingRow = {
   cancellation_notes: string | null;
   profiles: { full_name: string | null; email: string } | null;
 };
-
-// end_date is EXCLUSIVE (checkout). For display we render the inclusive
-// "first night → last night" range — clearer for the family ("Jun 14 → 20"
-// reads as 7 nights), and avoids the trap of users assuming they hold the
-// checkout day.
-function formatRange(startIso: string, endIsoExclusive: string): string {
-  const start = new Date(startIso + "T00:00:00");
-  const lastNight = new Date(endIsoExclusive + "T00:00:00");
-  lastNight.setDate(lastNight.getDate() - 1);
-  const sameMonth =
-    start.getFullYear() === lastNight.getFullYear() &&
-    start.getMonth() === lastNight.getMonth();
-  const fmt: Intl.DateTimeFormatOptions = {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  };
-  if (sameMonth) {
-    const startFmt = new Intl.DateTimeFormat("en-US", {
-      month: "short",
-      day: "numeric",
-    }).format(start);
-    return `${startFmt} → ${lastNight.getDate()}, ${lastNight.getFullYear()}`;
-  }
-  return `${new Intl.DateTimeFormat("en-US", fmt).format(start)} → ${new Intl.DateTimeFormat(
-    "en-US",
-    fmt,
-  ).format(lastNight)}`;
-}
 
 export default async function PropertyCalendarPage({
   params,
@@ -261,7 +233,7 @@ export default async function PropertyCalendarPage({
               >
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-foreground">
-                    {formatRange(b.start_date, b.end_date)}
+                    {formatStayRange(b.start_date, b.end_date)}
                   </p>
                   <p className="mt-1 text-xs text-foreground-subtle">
                     {b.profiles?.full_name ?? b.profiles?.email ?? "Unknown"} ·{" "}
@@ -323,7 +295,7 @@ export default async function PropertyCalendarPage({
                   >
                     <div>
                       <p className="text-sm text-foreground">
-                        {formatRange(b.start_date, b.end_date)}
+                        {formatStayRange(b.start_date, b.end_date)}
                       </p>
                       <p className="mt-1 text-xs text-foreground-subtle capitalize">
                         {b.status}
@@ -355,7 +327,7 @@ export default async function PropertyCalendarPage({
               <ul className="mt-3 flex flex-col gap-1 text-sm text-foreground">
                 {peakRanges.map((r, i) => (
                   <li key={i}>
-                    {r.start} → {r.end}
+                    {formatPeakWindow(r)}
                   </li>
                 ))}
               </ul>
@@ -388,7 +360,7 @@ export default async function PropertyCalendarPage({
               >
                 <div>
                   <p className="text-sm text-foreground">
-                    {formatRange(b.start_date, b.end_date)}
+                    {formatStayRange(b.start_date, b.end_date)}
                   </p>
                   <p className="mt-1 text-xs text-foreground-subtle">
                     {b.profiles?.full_name ?? b.profiles?.email ?? "—"} ·{" "}

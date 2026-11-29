@@ -29,6 +29,7 @@ import {
   setAlbumCover,
   updatePhotoArchiveMeta,
 } from "../actions";
+import { formatLongDate } from "@/lib/dates";
 
 export type ArchivePhoto = {
   id: string;
@@ -48,17 +49,7 @@ export type ArchivePhoto = {
 
 /** Human date line: an exact day formatted, else the circa phrase, else null. */
 function dateLabel(photo: ArchivePhoto): string | null {
-  if (photo.takenOn) {
-    const [y, m, d] = photo.takenOn.split("-").map(Number);
-    if (y && m && d) {
-      const month = [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December",
-      ][m - 1];
-      return `${month} ${d}, ${y}`;
-    }
-  }
-  return photo.circa ?? null;
+  return formatLongDate(photo.takenOn) ?? photo.circa ?? null;
 }
 
 function toFuzzyDate(photo: ArchivePhoto): FuzzyDate {
