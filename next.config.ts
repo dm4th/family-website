@@ -12,6 +12,10 @@ import type { NextConfig } from "next";
 //   - Google Photos Picker REST (photospicker.googleapis.com)
 //   - Google user-content CDN (*.googleusercontent.com): Picker photo bytes
 //     (fetch) and Google-account avatar URLs copied at signup (img)
+//   - How-To Videos (PRD 41): YouTube thumbnails (i.ytimg.com, img), the
+//     privacy-enhanced player (www.youtube-nocookie.com, frame), and the
+//     direct browser-to-YouTube resumable upload, which PUTs to
+//     www.googleapis.com (already allowed in connect-src for PRD 38)
 // Resend is server-side only and needs no browser origin. Fonts are
 // self-hosted by next/font. If a future integration adds a browser-side
 // origin, extend the matching directive here and record it in PRD 28.
@@ -43,14 +47,15 @@ const csp = [
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://accounts.google.com https://apis.google.com`,
   // Next/React set inline style attributes; no external stylesheets.
   `style-src 'self' 'unsafe-inline'`,
-  `img-src 'self' blob: data: https://${supabaseHost} https://*.googleusercontent.com`,
+  `img-src 'self' blob: data: https://${supabaseHost} https://*.googleusercontent.com https://i.ytimg.com`,
   // www.googleapis.com is the Drive export the Google Doc door reads (PRD 38);
   // apis.google.com is the Picker's own XHR back to Google.
   `connect-src 'self' https://${supabaseHost} wss://${supabaseHost} https://accounts.google.com https://apis.google.com https://www.googleapis.com https://photospicker.googleapis.com https://*.googleusercontent.com`,
   `font-src 'self'`,
   // The Google Picker renders inside an iframe served from docs.google.com,
   // with apis.google.com hosting the shim that talks to it (PRD 38).
-  `frame-src https://accounts.google.com https://docs.google.com https://apis.google.com`,
+  // youtube-nocookie.com is the How-To Videos player (PRD 41).
+  `frame-src https://accounts.google.com https://docs.google.com https://apis.google.com https://www.youtube-nocookie.com`,
   `object-src 'none'`,
   `base-uri 'self'`,
   // Chrome checks form-action against the whole redirect chain of a form
