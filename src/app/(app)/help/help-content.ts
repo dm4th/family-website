@@ -56,6 +56,12 @@ export const HELP_SECTIONS: HelpSection[] = [
           "No passwords to remember. Enter your email and we send you a link to tap. The link only works for you, and only for a little while, so if it expires just ask for a new one. You can also sign in with Google.",
       },
       {
+        name: "Sign-In Security",
+        where: "top-right menu -> Sign-In Security",
+        description:
+          "Two things live here. An authenticator app on your phone (the iPhone's built-in Passwords app works) is what opens the private areas of the site, such as the trust documents. A passkey lets you sign in with Face ID, your fingerprint or your screen lock, with no email link to wait for. Set up the app first; after that your passkey is all you need. If you lose a device, ask a family administrator to reset it for you.",
+      },
+      {
         name: "Your Profile",
         where: "top-right menu -> Edit Profile",
         description:

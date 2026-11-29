@@ -102,6 +102,11 @@ function isGuestAllowedPath(pathname: string): boolean {
     pathname.startsWith("/properties/") ||
     pathname === "/profile" ||
     pathname.startsWith("/profile/") ||
+    // Sign-in security (PRD 44): passkeys and the authenticator app are
+    // offered to every member and guest. The page only touches the caller's
+    // own Auth factors.
+    pathname === "/account" ||
+    pathname.startsWith("/account/") ||
     // Advisory (PRD 40): the trust's adviser and accountant are guest-role
     // accounts holding per-document grants. Same posture as the properties
     // prefix — RLS + the page's default-deny access model do the real work,

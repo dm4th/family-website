@@ -10,6 +10,7 @@ import { FormStatus } from "@/components/form-status";
 import { generationShort } from "@/lib/generations";
 import {
   changeMemberRole,
+  resetStrongSignIn,
   setMemberActivation,
   type MemberActionState,
 } from "./actions";
@@ -29,7 +30,19 @@ export type MemberRow = {
   onboarded_at?: string | null;
   /** True when a `people` row is linked to them (PRD 39). */
   in_tree?: boolean;
+  /** Strong sign-in enrolled (PRD 44). Counts only, from the admin RPC. */
+  has_authenticator?: boolean;
+  passkey_count?: number;
 };
+
+/** "2 passkeys · Authenticator app", or null when nothing is enrolled. */
+function strongSignInSummary(row: MemberRow): string | null {
+  const parts: string[] = [];
+  const n = row.passkey_count ?? 0;
+  if (n > 0) parts.push(`${n} ${n === 1 ? "passkey" : "passkeys"}`);
+  if (row.has_authenticator) parts.push("Authenticator app");
+  return parts.length ? parts.join(" · ") : null;
+}
 
 /**
  * What's still unfinished about a member's own setup (PRD 39). Surfaced on the
@@ -82,6 +95,7 @@ function MemberRowEditor({
   const [state, formAction, isPending] = useActionState(roleAction, initial);
   const name = row.full_name ?? row.email;
   const gap = onboardingGap(row);
+  const strongSummary = strongSignInSummary(row);
 
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -108,6 +122,11 @@ function MemberRowEditor({
             .filter(Boolean)
             .join(" · ") || "—"}
         </div>
+        {strongSummary && (
+          <div className="mt-1 text-xs text-foreground-subtle">
+            Sign-in: {strongSummary}
+          </div>
+        )}
       </div>
 
       <form action={formAction} className="flex items-center gap-2">
@@ -130,6 +149,26 @@ function MemberRowEditor({
           {isPending ? "…" : "Save"}
         </Button>
       </form>
+
+      {strongSummary && (
+        <ConfirmButton
+          triggerVariant="ghost"
+          triggerSize="sm"
+          title="Reset sign-in security?"
+          description={`Use this when ${name} has lost a phone or computer. It removes their passkeys, authenticator app and recovery codes, and signs them out everywhere. They sign back in with an email link and set these up again. It does not give you access to anything of theirs.`}
+          confirmLabel="Reset"
+          pendingLabel="Resetting…"
+          destructive
+          successMessage="Sign-in security reset."
+          errorTitle="Couldn't reset sign-in security"
+          onConfirm={async () => {
+            await resetStrongSignIn(row.id);
+            router.refresh();
+          }}
+        >
+          Reset Sign-In
+        </ConfirmButton>
+      )}
 
       <ConfirmButton
         triggerVariant={row.deactivated_at ? "outline" : "ghost"}

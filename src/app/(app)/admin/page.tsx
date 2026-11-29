@@ -41,9 +41,23 @@ export default async function AdminPage() {
   const inTree = new Set(
     (treePeople ?? []).map((p) => p.profile_id as string),
   );
+  // What each member has enrolled for strong sign-in (PRD 44). Counts only,
+  // from an admin-guarded RPC; if it fails the roster simply omits the line
+  // and the reset button.
+  const { data: strongRows } = await supabase.rpc("admin_strong_signin_status");
+  const strongByUser = new Map(
+    ((strongRows ?? []) as {
+      user_id: string;
+      has_authenticator: boolean;
+      passkey_count: number;
+    }[]).map((r) => [r.user_id, r]),
+  );
   const memberRows = (members ?? []).map((m) => ({
     ...m,
     in_tree: inTree.has(m.id as string),
+    has_authenticator:
+      strongByUser.get(m.id as string)?.has_authenticator ?? false,
+    passkey_count: strongByUser.get(m.id as string)?.passkey_count ?? 0,
   }));
 
   const { data: invitations } = await supabase
@@ -93,6 +107,8 @@ export default async function AdminPage() {
               deactivated_at: m.deactivated_at,
               onboarded_at: m.onboarded_at,
               in_tree: m.in_tree,
+              has_authenticator: m.has_authenticator,
+              passkey_count: m.passkey_count,
             }))}
             currentUserId={user.id}
           />

@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/email/resend";
 import { invitationEmail } from "@/lib/email/invitation-email";
+import { signInSecurityResetEmail } from "@/lib/email/security-email";
 import type { InviteRelation } from "@/lib/db/schema";
 
 type AdminCheckedClient = Awaited<ReturnType<typeof createClient>>;
@@ -160,6 +161,47 @@ export async function setMemberActivation(
 
   revalidatePath("/admin");
   revalidatePath("/family");
+}
+
+/**
+ * Lost-device reset (PRD 44): remove a member's passkeys, authenticator app
+ * and recovery codes, and sign them out everywhere, so they can enroll again.
+ * The admin-guarded SECURITY DEFINER RPC is the authority and writes the
+ * `security_events` audit row. It only deletes: resetting someone gives the
+ * admin no access to that person's account or to any vault.
+ */
+export async function resetStrongSignIn(profileId: string) {
+  const { supabase, userId } = await requireAdmin();
+  const { error } = await supabase.rpc("admin_reset_strong_signin", {
+    p_user_id: profileId,
+  });
+  if (error) {
+    console.error("admin_reset_strong_signin failed", error);
+    throw new Error("The reset didn't go through. Please try again.");
+  }
+
+  // Always tell the member (PRD 44, decided on PR #69): a reset they didn't
+  // ask for must never pass silently. Best-effort like every other email, so
+  // a mail hiccup can't undo or block the reset that already happened.
+  const { data: people } = await supabase
+    .from("profiles")
+    .select("id, email, full_name")
+    .in("id", [profileId, userId]);
+  const member = people?.find((p) => p.id === profileId);
+  const admin = people?.find((p) => p.id === userId);
+  if (member?.email) {
+    const origin = getOrigin(await headers());
+    const email = signInSecurityResetEmail({
+      adminName: admin?.full_name?.trim() || "A family administrator",
+      securityUrl: `${origin}/account/security`,
+    });
+    const result = await sendEmail({ to: [member.email], ...email });
+    if (!result.ok && !result.skipped) {
+      console.error("sign-in reset email failed", result.error);
+    }
+  }
+
+  revalidatePath("/admin");
 }
 
 // ============================================================================
