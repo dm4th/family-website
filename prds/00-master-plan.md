@@ -67,7 +67,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 
 | Wave | Session | Needs | Status |
 |---|---|---|---|
-| 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project | 🔨 (PR pending) |
+| 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project | 🔨 (PR #70) |
 | 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen | ⬜ |
 | 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ⬜ |
 | 2 | **40 s4**: strong session on every trust-vault read | 44 merged; **Dad + Dan enroll before the migration** | ⬜ |
