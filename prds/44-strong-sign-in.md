@@ -18,7 +18,7 @@ The site signs people in with emailed links, so **a member's inbox is the key to
    - **Sign in with a passkey** on `/login`, alongside the email link (`signInWithPasskey()`). It's offered to **every member and guest**: a phishing-resistant sign-in for the whole site, not just the vaults.
    - List, rename and remove passkeys.
 2. **Authenticator app (TOTP) as the fallback.** Enroll from the same page (QR code, then a 6-digit check), with **10 recovery codes** shown once. It's for devices without passkeys and for recovery.
-3. **`public.is_strong_session()`**, a SQL helper (stable, security invoker). True when the JWT shows `aal = 'aal2'` (TOTP completed) **or** a passkey sign-in in `amr`. It's the single predicate every consumer's RLS calls.
+3. **`public.is_strong_session()`**, a SQL helper (stable, security invoker). True when the JWT shows `aal = 'aal2'` (TOTP completed), **or** a passkey sign-in in `amr` on an account that also has a verified authenticator app (amended 2026-11-29, see Implementation → Decision). It's the single predicate every consumer's RLS calls.
 4. **Step-up UI**: a reusable `<RequireStrongSession>` boundary for vault pages. If the session isn't strong, it shows "Confirm it's you" with a passkey button and a TOTP code entry, then reloads. It includes a **15-minute idle re-prompt** helper for the vault pages.
 5. **Admin reset**: a site admin can remove a user's TOTP factor or passkeys when a device is lost (audited in `revisions` or a small `security_events` table). **Resetting grants the admin no access** to anyone's vault.
 
@@ -65,7 +65,7 @@ The build session had no passkey test host and no device, so the claims below we
 | Question | Answer from the source |
 |---|---|
 | `amr` method for a passkey sign-in | `passkey` (`PasskeyLogin`), e.g. `"amr":[{"method":"passkey","timestamp":1764400000}]` |
-| Does a passkey sign-in yield `aal2`? | **No.** `IsAAL2Claim()` counts only `totp`, `mfa/phone`, `mfa/webauthn` and `mfa/recovery_code`. A passkey session is `aal1`, so the helper has to read `amr` itself. |
+| Does a passkey sign-in yield `aal2`? | **No.** `IsAAL2Claim()` counts only `totp`, `mfa/phone`, `mfa/webauthn` and `mfa/recovery_code`. A passkey session is `aal1`, so the helper has to read `amr` itself (and, per the decision below, also requires a verified app). |
 | `amr` across token refresh | Kept. `amr` and `aal` are rebuilt from `auth.mfa_amr_claims` (rows keyed by session) on every token issue, including refresh. |
 | Authenticator app verified | `"aal":"aal2"`, and `amr` gains `{"method":"totp",...}`. |
 | OAuth server (43) agent tokens | Carry a `client_id` claim and the method `oauth_provider/authorization_code`. The helper returns false on either, so an agent token can never be strong, even if it somehow carried `aal2`. |
@@ -75,10 +75,29 @@ The build session had no passkey test host and no device, so the claims below we
 Stable, security invoker, `search_path = ''`, executable by `authenticated` only. True only when all of these hold:
 
 1. an ordinary user token: `role = authenticated`, not anonymous, no `client_id`, no `oauth_provider/authorization_code` in `amr`;
-2. `aal = 'aal2'` **or** `amr` contains `passkey` (both `amr` shapes, objects and bare strings, are read);
+2. **either** `aal = 'aal2'` (an authenticator-app code was verified in this session), **or** `amr` contains `passkey` **and the account has a verified authenticator app** (both `amr` shapes, objects and bare strings, are read);
 3. the token's `iat` is later than the account's last reset (see below). A missing `iat` is false.
 
+The "has a verified app" check is `public.has_verified_authenticator()`: stable, **security definer**, `search_path = ''`, no arguments. It answers only about `auth.uid()` and returns one boolean (`auth.mfa_factors` row with `status = 'verified'` and `factor_type = 'totp'`). An app that was enrolled but never verified doesn't count.
+
 Consumers call it as `(select public.is_strong_session())` in their policies. **This PRD applies it to no table.**
+
+### Decision: a passkey is strong only with an authenticator app (Dan, PR #69, 2026-11-29)
+
+Found while reading the Auth server source:
+
+- Supabase lets an email-link (`aal1`) session **enroll an authenticator app when the account has none**, and **register a passkey when the account has no authenticator app** (`requirePasskeyManagementAAL` only demands `aal2` "when MFA is enabled").
+- So on an account with no app, someone who gets into the member's email could add their own passkey. `is_strong_session()` can't tell their passkey from the member's.
+- Once an app is verified, adding a factor, adding or removing a passkey, and removing the app all need `aal2`.
+
+Dan chose **option 1, plus the enrollment email**:
+
+- An authenticator-app session (`aal2`) is strong on its own. A passkey sign-in is strong **only when the account also has a verified authenticator app**. A passkey with no app is not strong.
+- **Whoever enrolls the first app on an account owns its strong status**, so vault users enroll right after 44 merges (owner action in the master plan, reworded).
+- **Enrollment email:** Supabase's notification for a factor being enrolled (and unenrolled) must be on. It is a **dashboard setting**, not something a PR can carry: `supabase/config.toml` here holds only the project ref, and pushing auth config from it would overwrite the live settings. It is listed as an owner action in the master plan. Supabase has no equivalent notification for a passkey being added; with the rule above that no longer matters for the vaults, since a passkey can't be added to an app-protected account without a code, and a passkey on an app-less account opens nothing.
+- **An admin reset emails the member** every time (`signInSecurityResetEmail`, sent from `resetStrongSignIn` through Resend).
+- **Copy:** Account → Sign-In Security leads with the authenticator app, says plainly that it is what opens the private areas and that a passkey alone doesn't (anyone with your email could add one), says Face ID is all you need once the app is set up, and mentions the iPhone's Passwords app. Nothing claims an account without an app is safe if the email is compromised.
+- **`<RequireStrongSession>`** shows an authenticator-app explanation, not the step-up prompt, to a user with no app. Consumers pass their own wording through the `noAuthenticator` prop (40 s4 and 42 specify theirs).
 
 ### Decisions made during the build
 
@@ -97,12 +116,14 @@ Consumers call it as `(select public.is_strong_session())` in their policies. **
 
 ```
 supabase/migrations/20261129000001_strong_session.sql   # helper, security_events, recovery codes, admin reset
-supabase/tests/prd44-strong-session.sql                 # 35-check negative suite
+supabase/tests/prd44-strong-session.sql                 # 42-check negative suite
 src/lib/supabase/client.ts                              # experimental passkey flag on the browser client
 src/lib/auth/strong-session.ts                          # client-safe: confirm helpers, error copy, idle bookkeeping
 src/lib/auth/strong-session-server.ts                   # isStrongSession() (asks the database)
 src/components/auth/require-strong-session.tsx          # <RequireStrongSession> server boundary
 src/components/auth/confirm-identity.tsx                # "Confirm it's you" panel
+src/components/auth/set-up-authenticator-prompt.tsx     # default explanation for a user with no app
+src/lib/email/security-email.ts                         # "your sign-in security was reset" email
 src/components/auth/strong-session-idle-guard.tsx       # 15-minute idle re-prompt
 src/app/(app)/account/security/                         # Sign-In Security page
 src/app/(auth)/login/login-form.tsx                     # "Sign In with a Passkey"
@@ -121,17 +142,17 @@ create policy "trust_documents: strong session" on public.trust_documents
 
 ```tsx
 // in the vault page
-<RequireStrongSession>
+<RequireStrongSession noAuthenticator={<TrustVaultNeedsApp />}>
   <VaultContents />
 </RequireStrongSession>
 ```
 
-The boundary never renders its children for a weak session, so no vault query runs. RLS is still the guarantee.
+`noAuthenticator` is optional; without it a user with no app sees the shared explanation. The boundary never renders its children for a weak session, so no vault query runs. RLS is still the guarantee.
 
 ### Verification done
 
 - `tsc`, `eslint` and `next build` pass.
-- The negative suite passes 35 of 35 against a local Postgres 16 with stand-ins for the `auth` schema (`auth.jwt()`, `auth.uid()`, `auth.sessions`, `auth.mfa_factors`, `auth.webauthn_credentials`). It has **not** been run against a real Supabase database. Output is in the PR.
+- The negative suite passes 42 of 42 (including: passkey with no app is false, with a verified app true, with an unverified app false, and false again after an admin reset removes the app) against a local Postgres 16 with stand-ins for the `auth` schema (`auth.jwt()`, `auth.uid()`, `auth.sessions`, `auth.mfa_factors`, `auth.webauthn_credentials`). It has **not** been run against a real Supabase database. Output is in the PR.
 - The login page renders, and the passkey button fails cleanly with a plain-language message when the ceremony can't complete.
 
 ### Still to verify on a device (needs the passkey test host)
@@ -139,30 +160,12 @@ The boundary never renders its children for a weak session, so no vault query ru
 These need Dan to point a subdomain at this branch and add it to Supabase's allowed origins (see Verification recipe). Nothing below could be checked from the build container.
 
 1. **Decode a real passkey token** and confirm `amr` contains `passkey` and `aal` is `aal1`. If the hosted Auth version differs from `master`, adjust the helper.
-2. **Confirm the enrollment gap below on the real project**, then decide how to close it (see "Open decision for Dan").
-3. **Do the definer functions have rights on `auth.mfa_factors` and `auth.webauthn_credentials` in prod?** PRD 26's `revoke_user_sessions()` already deletes from `auth.sessions` this way, but the passkey table is new. Run the negative suite against a Supabase branch or the prod database before relying on admin reset.
+2. **Confirm on the real project that an app-protected account refuses** a new factor, a new passkey and removal of the app from an email-link session (the source says it does; the decision above depends on it).
+3. **Do the definer functions have rights on `auth.mfa_factors` and `auth.webauthn_credentials` in prod?** `has_verified_authenticator()` needs select on `auth.mfa_factors` (if it lacks it, every passkey session reads as not strong, which fails closed), and the reset functions need delete. PRD 26's `revoke_user_sessions()` already deletes from `auth.sessions` this way, but the passkey table is new. Run the negative suite against a Supabase branch or the prod database before relying on admin reset.
 4. The full walk: register and sign in with a passkey on iPhone Safari, Android Chrome, desktop Chrome and Safari, on the `www` host; TOTP enroll, step-up, recovery code, and admin reset end to end.
 5. After merge, remove the test subdomain from Vercel and from Supabase's allowed origins.
 
-### Open decision for Dan: first enrollment is only as strong as the inbox
-
-Found while reading the Auth server source, and it affects what "strong" is worth:
-
-- Supabase lets a session at `aal1` (an email link) **enroll an authenticator app when the account has none**, and **register a passkey when the account has no authenticator app** (`requirePasskeyManagementAAL` only demands `aal2` "when MFA is enabled").
-- So for an account with **no authenticator app**, including one that has passkeys, someone who gets into the member's email can sign in by link, add their own passkey or authenticator app, and come back strong. `is_strong_session()` can't tell their passkey from the member's.
-- For an account **with an authenticator app**, the gap is closed: adding a factor, adding or removing a passkey, and removing the app all need `aal2`.
-
-What this means in practice: **the authenticator app is what protects a vault account. A passkey alone is convenient but does not stop an inbox takeover.** The Sign-In Security page says this plainly to anyone who has a passkey and no app, and the copy makes no "safe even if your email is compromised" claim.
-
-Options, for a decision before 40 s4 or 42 rely on the helper (44 itself changes no policy, so merging it is safe):
-
-1. **Require the authenticator app for vault users.** Change the owner action from "a passkey or authenticator app" to "an authenticator app (a passkey as well if you like)". The helper could enforce it by counting a passkey as strong only when the account also has a verified app. Smallest change; costs the "passkey only" convenience.
-2. **Cooling-off.** A newly added passkey or app doesn't count as strong for a day or two unless it was added from a strong session, and the member gets an email when one is added. Keeps passkey-only accounts, but the first enrollment waits too and it needs a definer helper that reads the `auth` tables.
-3. **Accept it** for accounts without an app, on the grounds that enrollment is announced by email.
-
-Recommendation: option 1, plus the enrollment email from Follow-ups.
-
 ### Follow-ups
 
-- Email the member when a passkey or authenticator app is added or reset (Supabase has a notification setting for factor enrollment; not switched on here).
 - If Supabase's native recovery codes reach supabase-js, consider moving to them and dropping `strong_session_recovery_codes`.
+- Using a recovery code doesn't email the member yet (an admin reset does). Worth adding if recovery codes see real use.

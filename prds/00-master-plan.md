@@ -70,7 +70,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project | ⬜ |
 | 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen | 🔨 (PR #69) |
 | 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ⬜ |
-| 2 | **40 s4**: strong session on every trust-vault read | 44 merged; **Dad + Dan enroll before the migration** | ⬜ |
+| 2 | **40 s4**: strong session on every trust-vault read | 44 merged; **Dad + Dan enroll an authenticator app before the migration** | ⬜ |
 | 2 | **42 s1**: encrypted personal finance vault | 44 merged; `FINANCE_KEK` in Vercel Production | ⬜ |
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ⬜ |
 | 2 | **41 s2**: transcripts + approved summaries | 41 s1 | ⬜ |
@@ -87,7 +87,8 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [x] Passkeys enabled in Supabase + RP ID `mathiesonfamily.app` confirmed (permanent) → 44 (done 2026-11-28; origins are `https://www.mathiesonfamily.app` and the apex. Localhost isn't allowed, so 44 tests passkeys on a branch subdomain; see PRD 44 Host check)
 - [x] Supabase OAuth 2.1 server enabled → 43 s1a
 - [ ] `FINANCE_KEK` added to Vercel **Production only** → 42 s1
-- [ ] Dad + Dan each enrolled a passkey or authenticator app (after 44 ships) → 40 s4's migration
+- [ ] Dad + Dan each enrolled an **authenticator app** (a passkey too if they like), **right after 44 merges** → 40 s4's migration. Enroll right away: whoever enrolls the first app on an account owns its strong status (decided on PR #69, 2026-11-29)
+- [ ] Supabase Auth security-notification emails switched on for an MFA factor being **enrolled** and **unenrolled** (Auth settings `mfa_factor_enrolled` / `mfa_factor_unenrolled`, under Authentication → Emails in the dashboard) → part of 44; a dashboard setting, so it can't ship in the PR
 - [ ] Applied to Meta's developer-connector program → not blocking; helps 43 with Muse
 - [ ] 2-step verification on the Supabase, Vercel, GitHub and Google accounts → not blocking; do soon
 

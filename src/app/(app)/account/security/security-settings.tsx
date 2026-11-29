@@ -274,13 +274,17 @@ export function SecuritySettings({
         className="border-l-2 border-accent-advisory pl-4 text-sm leading-relaxed text-foreground-muted"
         role="status"
       >
-        {justRecovered && !authenticatorId
-          ? "Your old authenticator app has been removed and your other devices were signed out. Set up a new one below to finish."
-          : strong
-            ? "You're signed in the strong way right now. The private areas of the site will open for you."
-            : passkeys.length > 0 || authenticatorId
-              ? "You signed in with an email link this time. The private areas will ask you to confirm with your passkey or authenticator app."
-              : "Right now your email inbox is the only key to your account. Add a passkey below. It takes about a minute."}
+        {!loaded
+          ? "Checking your account…"
+          : justRecovered && !authenticatorId
+            ? "Your old authenticator app has been removed and your other devices were signed out. Set up a new one below to finish."
+            : strong
+              ? "You're signed in the strong way right now. The private areas of the site will open for you."
+              : authenticatorId
+                ? "Your authenticator app is set up. The private areas will ask you to confirm with a passkey or a code from the app."
+                : passkeys.length > 0
+                  ? "You have a passkey, which makes signing in quicker. It doesn't open the private areas by itself. For those, set up an authenticator app below."
+                  : "Nothing is set up yet. To open the private areas of the site, set up an authenticator app below. It takes a couple of minutes."}
       </p>
 
       {needsCode && (
@@ -324,26 +328,222 @@ export function SecuritySettings({
         </BriefingPanel>
       )}
 
+      {/* ---------------------------------------------- authenticator app */}
+      <BriefingPanel>
+        <div className="flex flex-col gap-5">
+          <header className="flex flex-col gap-2">
+            <Eyebrow>Opens the private areas</Eyebrow>
+            <h2 className="font-display text-2xl leading-tight text-foreground">
+              Authenticator app
+            </h2>
+            <p className="text-sm leading-relaxed text-foreground-muted">
+              An app on your phone shows a 6-digit code that changes every 30
+              seconds. This is what unlocks the private areas of the site,
+              such as the trust documents. On an iPhone, the built-in
+              Passwords app does this, so there is nothing to install. Google
+              Authenticator, Microsoft Authenticator and 1Password work too.
+            </p>
+            <p className="text-sm leading-relaxed text-foreground-muted">
+              Once it&rsquo;s set up, nobody can add a passkey or change these
+              settings with only your email. They would need a code from your
+              phone as well. And from then on, a passkey (Face ID or your
+              fingerprint) is all you need day to day.
+            </p>
+          </header>
+
+          {enrollment ? (
+            <form onSubmit={finishEnrollment} className="flex flex-col gap-5">
+              <ol className="flex list-decimal flex-col gap-4 pl-5 text-sm leading-relaxed text-foreground">
+                <li>
+                  Open your authenticator app and choose to add an account.
+                </li>
+                <li>
+                  Scan this square with your phone&rsquo;s camera.
+                  <div className="mt-3 flex flex-wrap items-start gap-5">
+                    {/* The QR is a data: SVG from Supabase Auth; next/image adds nothing here. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={enrollment.qr}
+                      alt="QR code to scan with your authenticator app"
+                      width={176}
+                      height={176}
+                      className="rounded-md border border-border bg-white p-2"
+                    />
+                    <p className="max-w-xs text-sm text-foreground-muted">
+                      Can&rsquo;t scan it? Type this key into the app instead:
+                      <span className="mt-1 block break-all font-mono text-foreground">
+                        {enrollment.secret}
+                      </span>
+                    </p>
+                  </div>
+                </li>
+                <li>
+                  <Label htmlFor="enroll-code">
+                    Enter the 6-digit code the app shows now
+                  </Label>
+                  <Input
+                    id="enroll-code"
+                    value={enrollCode}
+                    onChange={(e) => setEnrollCode(e.target.value)}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={7}
+                    placeholder="123456"
+                    className="mt-2 w-36 tracking-[0.2em]"
+                  />
+                </li>
+              </ol>
+              <p className="text-sm text-foreground-subtle">
+                Finishing this signs out your other devices, so they will ask
+                for a fresh sign-in link.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="submit"
+                  disabled={
+                    pending || enrollCode.replace(/\D/g, "").length !== 6
+                  }
+                >
+                  {pending ? "Checking…" : "Finish Setup"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={cancelEnrollment}
+                  disabled={pending}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          ) : !loaded ? (
+            <p className="text-sm italic text-foreground-subtle">Loading…</p>
+          ) : authenticatorId ? (
+            <div className="flex flex-wrap items-center gap-3 border-y border-border py-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm text-foreground">
+                  Authenticator app is set up
+                </div>
+                <div className="text-xs text-foreground-subtle">
+                  {codesLeft === null
+                    ? "Recovery codes: unknown"
+                    : codesLeft === 0
+                      ? "No recovery codes left"
+                      : `${codesLeft} recovery ${codesLeft === 1 ? "code" : "codes"} left`}
+                </div>
+              </div>
+              <ConfirmButton
+                triggerVariant="outline"
+                disabled={pending || needsCode}
+                title="Create new recovery codes?"
+                description="Your old recovery codes will stop working. You will see the new ones once, so have a pen or a password manager ready."
+                confirmLabel="Create New Codes"
+                pendingLabel="Creating…"
+                errorTitle="Couldn't create recovery codes"
+                onConfirm={regenerateCodes}
+              >
+                New Recovery Codes
+              </ConfirmButton>
+              <ConfirmButton
+                triggerClassName="text-destructive hover:text-destructive"
+                disabled={pending || needsCode}
+                title="Remove your authenticator app?"
+                description="Its codes will stop working here, and the private areas of the site will stay closed until you set one up again. A passkey alone will not open them."
+                confirmLabel="Remove"
+                pendingLabel="Removing…"
+                destructive
+                successMessage="Authenticator app removed."
+                errorTitle="Couldn't remove the authenticator app"
+                onConfirm={removeAuthenticator}
+              >
+                Remove
+              </ConfirmButton>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              className="self-start"
+              onClick={startEnrollment}
+              disabled={pending}
+            >
+              Set Up Authenticator App
+            </Button>
+          )}
+
+          <FormStatus tone="error">{appError}</FormStatus>
+
+          {freshCodes && (
+            <div className="flex flex-col gap-4 border-t border-border pt-5">
+              <div className="flex flex-col gap-2">
+                <Eyebrow>Save these now</Eyebrow>
+                <h3 className="text-base font-medium text-foreground">
+                  Your recovery codes
+                </h3>
+                <p className="text-sm leading-relaxed text-foreground-muted">
+                  If you ever lose the phone with your authenticator app, one
+                  of these codes lets you set up a new one. Each code works
+                  once. <strong>We can&rsquo;t show them again</strong>, so
+                  print this page, write them down, or save them in a password
+                  manager. Keep them somewhere other than your phone.
+                </p>
+              </div>
+              <ul className="grid grid-cols-2 gap-x-8 gap-y-2 font-mono text-base text-foreground sm:max-w-sm">
+                {freshCodes.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" onClick={copyCodes}>
+                  Copy Codes
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => window.print()}
+                >
+                  Print
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setFreshCodes(null);
+                    refresh();
+                  }}
+                >
+                  I&rsquo;ve Saved Them
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </BriefingPanel>
+
       {/* ------------------------------------------------------- passkeys */}
       <BriefingPanel>
         <div className="flex flex-col gap-5">
           <header className="flex flex-col gap-2">
-            <Eyebrow>Recommended</Eyebrow>
+            <Eyebrow>Quicker sign-in</Eyebrow>
             <h2 className="font-display text-2xl leading-tight text-foreground">
               Passkeys
             </h2>
             <p className="text-sm leading-relaxed text-foreground-muted">
               A passkey lets you sign in with Face ID, your fingerprint or your
-              device&rsquo;s screen lock. There is nothing to remember and
-              nothing anyone can trick you into typing. Add one on each device
-              you use.
+              device&rsquo;s screen lock, with no email link to wait for. Add
+              one on each device you use.
+            </p>
+            <p className="text-sm leading-relaxed text-foreground-muted">
+              {authenticatorId
+                ? "Because your authenticator app is set up, signing in with a passkey also opens the private areas."
+                : "A passkey alone doesn't open the private areas, because anyone who got into your email could add one of their own. Set up the authenticator app above first, and after that your passkey is all you need."}
             </p>
           </header>
 
           {!passkeysAvailable ? (
             <p className="text-sm italic text-foreground-subtle">
-              Passkeys aren&rsquo;t available right now. An authenticator app
-              (below) works in the meantime.
+              Passkeys aren&rsquo;t available right now. Email links and your
+              authenticator app still work.
             </p>
           ) : !loaded ? (
             <p className="text-sm italic text-foreground-subtle">Loading…</p>
@@ -452,203 +652,11 @@ export function SecuritySettings({
         </div>
       </BriefingPanel>
 
-      {/* ---------------------------------------------- authenticator app */}
-      <BriefingPanel>
-        <div className="flex flex-col gap-5">
-          <header className="flex flex-col gap-2">
-            <Eyebrow>The backup</Eyebrow>
-            <h2 className="font-display text-2xl leading-tight text-foreground">
-              Authenticator app
-            </h2>
-            <p className="text-sm leading-relaxed text-foreground-muted">
-              For a device that can&rsquo;t use passkeys, or as a second way
-              in. An app on your phone (Google Authenticator, Microsoft
-              Authenticator, 1Password and others) shows a 6-digit code that
-              changes every 30 seconds.
-            </p>
-            {loaded && !authenticatorId && passkeys.length > 0 && (
-              <p className="text-sm leading-relaxed text-foreground">
-                Worth doing if you use the private areas. Once an
-                authenticator app is set up, nobody can add a passkey or
-                change these settings with only your email. They need a code
-                from your phone too.
-              </p>
-            )}
-          </header>
-
-          {enrollment ? (
-            <form onSubmit={finishEnrollment} className="flex flex-col gap-5">
-              <ol className="flex list-decimal flex-col gap-4 pl-5 text-sm leading-relaxed text-foreground">
-                <li>
-                  Open your authenticator app and choose to add an account.
-                </li>
-                <li>
-                  Scan this square with your phone&rsquo;s camera.
-                  <div className="mt-3 flex flex-wrap items-start gap-5">
-                    {/* The QR is a data: SVG from Supabase Auth; next/image adds nothing here. */}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={enrollment.qr}
-                      alt="QR code to scan with your authenticator app"
-                      width={176}
-                      height={176}
-                      className="rounded-md border border-border bg-white p-2"
-                    />
-                    <p className="max-w-xs text-sm text-foreground-muted">
-                      Can&rsquo;t scan it? Type this key into the app instead:
-                      <span className="mt-1 block break-all font-mono text-foreground">
-                        {enrollment.secret}
-                      </span>
-                    </p>
-                  </div>
-                </li>
-                <li>
-                  <Label htmlFor="enroll-code">
-                    Enter the 6-digit code the app shows now
-                  </Label>
-                  <Input
-                    id="enroll-code"
-                    value={enrollCode}
-                    onChange={(e) => setEnrollCode(e.target.value)}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={7}
-                    placeholder="123456"
-                    className="mt-2 w-36 tracking-[0.2em]"
-                  />
-                </li>
-              </ol>
-              <p className="text-sm text-foreground-subtle">
-                Finishing this signs out your other devices, so they will ask
-                for a fresh sign-in link.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="submit"
-                  disabled={
-                    pending || enrollCode.replace(/\D/g, "").length !== 6
-                  }
-                >
-                  {pending ? "Checking…" : "Finish Setup"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={cancelEnrollment}
-                  disabled={pending}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          ) : !loaded ? (
-            <p className="text-sm italic text-foreground-subtle">Loading…</p>
-          ) : authenticatorId ? (
-            <div className="flex flex-wrap items-center gap-3 border-y border-border py-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm text-foreground">
-                  Authenticator app is set up
-                </div>
-                <div className="text-xs text-foreground-subtle">
-                  {codesLeft === null
-                    ? "Recovery codes: unknown"
-                    : codesLeft === 0
-                      ? "No recovery codes left"
-                      : `${codesLeft} recovery ${codesLeft === 1 ? "code" : "codes"} left`}
-                </div>
-              </div>
-              <ConfirmButton
-                triggerVariant="outline"
-                disabled={pending || needsCode}
-                title="Create new recovery codes?"
-                description="Your old recovery codes will stop working. You will see the new ones once, so have a pen or a password manager ready."
-                confirmLabel="Create New Codes"
-                pendingLabel="Creating…"
-                errorTitle="Couldn't create recovery codes"
-                onConfirm={regenerateCodes}
-              >
-                New Recovery Codes
-              </ConfirmButton>
-              <ConfirmButton
-                triggerClassName="text-destructive hover:text-destructive"
-                disabled={pending || needsCode}
-                title="Remove your authenticator app?"
-                description="Its codes will stop working here. If you have no passkey either, the private areas of the site will stay closed until you set one up again."
-                confirmLabel="Remove"
-                pendingLabel="Removing…"
-                destructive
-                successMessage="Authenticator app removed."
-                errorTitle="Couldn't remove the authenticator app"
-                onConfirm={removeAuthenticator}
-              >
-                Remove
-              </ConfirmButton>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              className="self-start"
-              onClick={startEnrollment}
-              disabled={pending}
-            >
-              Set Up Authenticator App
-            </Button>
-          )}
-
-          <FormStatus tone="error">{appError}</FormStatus>
-
-          {freshCodes && (
-            <div className="flex flex-col gap-4 border-t border-border pt-5">
-              <div className="flex flex-col gap-2">
-                <Eyebrow>Save these now</Eyebrow>
-                <h3 className="text-base font-medium text-foreground">
-                  Your recovery codes
-                </h3>
-                <p className="text-sm leading-relaxed text-foreground-muted">
-                  If you ever lose the phone with your authenticator app, one
-                  of these codes lets you set up a new one. Each code works
-                  once. <strong>We can&rsquo;t show them again</strong>, so
-                  print this page, write them down, or save them in a password
-                  manager. Keep them somewhere other than your phone.
-                </p>
-              </div>
-              <ul className="grid grid-cols-2 gap-x-8 gap-y-2 font-mono text-base text-foreground sm:max-w-sm">
-                {freshCodes.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={copyCodes}>
-                  Copy Codes
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => window.print()}
-                >
-                  Print
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    setFreshCodes(null);
-                    refresh();
-                  }}
-                >
-                  I&rsquo;ve Saved Them
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      </BriefingPanel>
-
       <p className="text-sm leading-relaxed text-foreground-subtle">
         Lost a device? Ask a family administrator to reset your sign-in
         security. A reset removes your passkeys and authenticator app so you
-        can set them up again. It never lets anyone else into your account.
+        can set them up again, and you get an email whenever it happens. It
+        never lets anyone else into your account.
       </p>
     </div>
   );

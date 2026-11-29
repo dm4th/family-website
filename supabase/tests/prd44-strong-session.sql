@@ -2,8 +2,10 @@
 -- 20261129000001_strong_session.sql applied.
 --
 -- What this proves:
---   * is_strong_session() is true ONLY for an authenticator-verified (aal2) or
---     passkey session, in both `amr` shapes, and false for an email-link
+--   * is_strong_session() is true ONLY for an authenticator-verified (aal2)
+--     session, or a passkey session on an account that has a VERIFIED
+--     authenticator app (both `amr` shapes). A passkey with no app, or with an
+--     app that was enrolled but never verified, is false. So is an email-link
 --     session, an anonymous session, an OAuth agent token (even one carrying
 --     aal2 or a passkey method), and a token with no `iat`
 --   * a reset (admin or recovery code) un-strongs every token issued before it
@@ -57,6 +59,8 @@ select extract(epoch from now())::bigint - 600 as iat_past,
 \set no_iat      '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","amr":[{"method":"totp","timestamp":1}]}'
 \set bad_amr     '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":"passkey"}'
 \set b_email     '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"otp","timestamp":1}]}'
+\set passkey_new '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":3}]}'
+\set b_passkey_new '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":3}]}'
 \set b_totp      '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
 \set adm_passkey '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"passkey","timestamp":1}]}'
 \set d_totp      '{"sub":"dddddddd-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
@@ -70,13 +74,34 @@ select public.is_strong_session(); rollback;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'totp', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
-\echo '=== T3 passkey sign-in, amr as objects (aal1): EXPECT t'
+\echo '=== T3 passkey sign-in, account has NO authenticator app: EXPECT f'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
-\echo '=== T4 passkey sign-in, amr as strings: EXPECT t'
+\echo '=== T3a passkey sign-in, app enrolled but NOT verified: EXPECT f|f'
+begin;
+insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at)
+  values ('fac70044-0000-0000-0000-00000000000a', :A, 'totp', 'unverified', now(), now());
+commit;
+begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey', true) \g /dev/null
+select public.is_strong_session(), public.has_verified_authenticator(); rollback;
+
+\echo '=== T3b passkey sign-in, app now verified, amr as objects: EXPECT t'
+update auth.mfa_factors set status = 'verified' where id = 'fac70044-0000-0000-0000-00000000000a';
+begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey', true) \g /dev/null
+select public.is_strong_session(); rollback;
+
+\echo '=== T4 passkey sign-in with verified app, amr as strings: EXPECT t'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey_str', true) \g /dev/null
 select public.is_strong_session(); rollback;
+
+\echo '=== T4a another member (no app) is not made strong by A having one: EXPECT f|f'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'b_passkey_new', true) \g /dev/null
+select public.is_strong_session(), public.has_verified_authenticator(); rollback;
+
+\echo '=== T4b anon may not call the factor lookup: EXPECT ERROR 42501'
+begin; set local role anon;
+select public.has_verified_authenticator(); rollback;
 
 \echo '=== T5 OAuth agent token carrying aal2 (client_id set): EXPECT f'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'agent_aal2', true) \g /dev/null
@@ -124,10 +149,8 @@ select public.generate_recovery_codes(); rollback;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'d_totp', true) \g /dev/null
 select public.generate_recovery_codes(); rollback;
 
--- A has an authenticator factor and two sessions (SA = the one in the token).
+-- A has a verified authenticator (from T3b) and two sessions (SA = the one in the token).
 begin;
-insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at)
-  values (gen_random_uuid(), :A, 'totp', 'verified', now(), now());
 insert into auth.sessions (id, user_id, created_at, updated_at) values
   (:SA, :A, now(), now()), (gen_random_uuid(), :A, now(), now());
 commit;
@@ -175,6 +198,10 @@ select public.is_strong_session(); rollback;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'totp_new', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
+\echo '=== T24a a NEW passkey sign-in after the code removed the app: EXPECT f'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey_new', true) \g /dev/null
+select public.is_strong_session(); rollback;
+
 \echo '=== T25 the same code cannot be used twice: EXPECT f'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'email_link', true) \g /dev/null
 select public.redeem_recovery_code(:'code1'); commit;
@@ -193,8 +220,9 @@ select public.redeem_recovery_code(:'code2'); rollback;
 
 -- ------------------------------------------------- admin reset
 begin;
-insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at)
-  values (gen_random_uuid(), :B, 'totp', 'verified', now(), now());
+insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at) values
+  (gen_random_uuid(), :B, 'totp', 'verified', now(), now()),
+  (gen_random_uuid(), :ADM, 'totp', 'verified', now(), now());
 insert into auth.sessions (id, user_id, created_at, updated_at)
   values (gen_random_uuid(), :B, now(), now());
 commit;
@@ -208,6 +236,10 @@ select public.admin_reset_strong_signin(:B); rollback;
 \echo '=== T28 a member cannot read the roster status: EXPECT ERROR 42501'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'b_totp', true) \g /dev/null
 select * from public.admin_strong_signin_status(); rollback;
+
+\echo '=== T28a B passkey session with the app in place: EXPECT t'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'b_passkey_new', true) \g /dev/null
+select public.is_strong_session(); rollback;
 
 \echo '=== T29 B is strong before the reset: EXPECT t'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'b_totp', true) \g /dev/null
@@ -227,6 +259,10 @@ select (select count(*) from auth.mfa_factors where user_id = :B),
 
 \echo '=== T33 the old B token is not strong any more: EXPECT f'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'b_totp', true) \g /dev/null
+select public.is_strong_session(); rollback;
+
+\echo '=== T33a after the reset removed the app, a NEW passkey sign-in by B: EXPECT f'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'b_passkey_new', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
 \echo '=== T34 the admin own session is unchanged, and the reset is on record for B: EXPECT t|1'

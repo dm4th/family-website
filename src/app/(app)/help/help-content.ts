@@ -59,7 +59,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         name: "Sign-In Security",
         where: "top-right menu -> Sign-In Security",
         description:
-          "Add a passkey and you can sign in with Face ID, your fingerprint or your screen lock, with no email link to wait for. An authenticator app on your phone is the backup, and the private areas of the site ask for one or the other. If you lose a device, ask a family administrator to reset it for you.",
+          "Two things live here. An authenticator app on your phone (the iPhone's built-in Passwords app works) is what opens the private areas of the site, such as the trust documents. A passkey lets you sign in with Face ID, your fingerprint or your screen lock, with no email link to wait for. Set up the app first; after that your passkey is all you need. If you lose a device, ask a family administrator to reset it for you.",
       },
       {
         name: "Your Profile",

@@ -14,8 +14,9 @@ type SearchParams = Promise<{ recovered?: string }>;
 /**
  * Account -> Sign-In Security (PRD 44). Advisory mode: this is account
  * governance, so it reads like a short memo, not a settings dashboard.
- * Open to every member and guest. Passkeys are a better sign-in for the whole
- * site, not only for the vaults.
+ * Open to every member and guest. The authenticator app is what makes a
+ * session strong; passkeys are a quicker sign-in for the whole site and count
+ * as strong only once the app exists (decided on PR #69).
  */
 export default async function AccountSecurityPage({
   searchParams,
@@ -35,7 +36,7 @@ export default async function AccountSecurityPage({
         mode="advisory"
         eyebrow="Your account"
         title="Sign-In Security"
-        context="Stronger ways to prove it's really you than an emailed link. The private areas of the site ask for one of these."
+        context="An authenticator app opens the private areas of the site. A passkey makes signing in quicker."
       />
       <SecuritySettings
         strong={strong}

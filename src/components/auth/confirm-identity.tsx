@@ -19,8 +19,11 @@ import {
 
 /**
  * "Confirm it's you" (PRD 44): the step-up panel shown by
- * <RequireStrongSession> and by the idle guard. Offers a passkey first, an
- * authenticator-app code second, and a recovery code for a lost phone.
+ * <RequireStrongSession> and by the idle guard, for an account that has an
+ * authenticator app. Offers a passkey first (Face ID is all it takes once the
+ * app exists), a code from the app second, and a recovery code for a lost
+ * phone. If the app has gone since the page loaded, it points at setup
+ * instead: a passkey alone cannot make a session strong.
  *
  * On success it refreshes the route so the server re-checks
  * is_strong_session() and renders the protected content.
@@ -124,20 +127,22 @@ export function ConfirmIdentity({
         <p className="text-sm leading-relaxed text-foreground-muted">
           {reason === "idle"
             ? "This page has been open for a while without any activity, so we've put it away. Confirm it's you to bring it back."
-            : "This part of the site holds private family records. An emailed sign-in link isn't enough to open it, so please confirm with your passkey or your authenticator app."}
+            : "This part of the site holds private family records. An emailed sign-in link isn't enough to open it, so please confirm with your passkey or a code from your authenticator app."}
         </p>
       </header>
 
       <div className="flex flex-col gap-5">
-        <Button
-          type="button"
-          size="lg"
-          className="w-full sm:w-auto sm:self-start"
-          onClick={handlePasskey}
-          disabled={pending}
-        >
-          {pending ? "Waiting…" : "Use a Passkey"}
-        </Button>
+        {hasAuthenticator && (
+          <Button
+            type="button"
+            size="lg"
+            className="w-full sm:w-auto sm:self-start"
+            onClick={handlePasskey}
+            disabled={pending}
+          >
+            {pending ? "Waiting…" : "Use a Passkey"}
+          </Button>
+        )}
 
         {hasAuthenticator && (
           <form
@@ -172,13 +177,14 @@ export function ConfirmIdentity({
         )}
 
         {hasAuthenticator === false && (
-          <p className="border-t border-border pt-5 text-sm leading-relaxed text-foreground-muted">
-            Nothing set up yet? It takes about a minute.{" "}
+          <p className="text-sm leading-relaxed text-foreground-muted">
+            This account has no authenticator app, and a passkey alone
+            can&rsquo;t open the private areas.{" "}
             <Link
               href="/account/security"
               className="text-accent-advisory underline underline-offset-4"
             >
-              Set up a passkey or an authenticator app
+              Set up an authenticator app
             </Link>
             , then come back here.
           </p>

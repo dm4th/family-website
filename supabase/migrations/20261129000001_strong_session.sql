@@ -17,14 +17,22 @@
 --      passkeys when a device is lost. It only deletes: it grants the admin
 --      nothing.
 --
--- HOW a session becomes strong (from the Supabase Auth server source, see the
--- PRD's Implementation section for the claims):
---   * Authenticator app (TOTP) verified  -> JWT `aal` = 'aal2'.
---   * Passkey sign-in                    -> JWT `amr` contains method 'passkey'
---     (`aal` stays 'aal1': Auth does not count a passkey as an AAL2 claim, so
---     the helper must read `amr` itself).
+-- HOW a session becomes strong (decided by Dan on PR #69, 2026-11-29):
+--   * Authenticator app (TOTP) verified -> JWT `aal` = 'aal2'. Strong on its
+--     own.
+--   * Passkey sign-in -> JWT `amr` contains method 'passkey' (`aal` stays
+--     'aal1': Auth does not count a passkey as an AAL2 claim). Strong ONLY
+--     when the account also has a verified authenticator app.
 --   `amr` is rebuilt from auth.mfa_amr_claims on every token issue, so both
 --   signals survive token refresh for the life of the session.
+--
+-- WHY a passkey alone is not enough: Supabase Auth lets an email-link (aal1)
+-- session register a passkey on any account that has no verified MFA factor.
+-- So on an app-less account, whoever controls the inbox can add their own
+-- passkey. Once an authenticator app is verified, Auth demands aal2 to add a
+-- factor, to add or remove a passkey, and to remove the app. The app is the
+-- root of trust, which is why whoever enrolls the first app on an account
+-- owns its strong status (enroll promptly).
 --
 -- WHY definer RPCs for the privileged writes: same reasoning as PRD 26's
 -- revoke_user_sessions(). The app has no service-role key in its runtime, and
@@ -75,7 +83,36 @@ revoke all on public.security_events from anon, authenticated;
 grant select on public.security_events to authenticated;
 
 -- ============================================================================
--- 2. is_strong_session(): the single predicate every vault policy calls.
+-- 2a. has_verified_authenticator(): does the CALLER have a verified
+--     authenticator app?
+--
+--     Security definer because auth.mfa_factors is not readable by
+--     `authenticated`. It answers only about auth.uid(), takes no argument,
+--     and returns a single boolean, so it leaks nothing about anyone else.
+--     Stable, fixed search_path. An enrolled-but-unverified factor (someone
+--     scanned the QR code and never confirmed a code) does not count.
+-- ============================================================================
+create or replace function public.has_verified_authenticator()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+      from auth.mfa_factors f
+     where f.user_id = (select auth.uid())
+       and f.status::text = 'verified'
+       and f.factor_type::text = 'totp'
+  );
+$$;
+
+revoke all on function public.has_verified_authenticator() from public;
+grant execute on function public.has_verified_authenticator() to authenticated;
+
+-- ============================================================================
+-- 2b. is_strong_session(): the single predicate every vault policy calls.
 --
 --    True only when ALL of these hold for the caller's JWT:
 --      * it is an ordinary signed-in user token: role 'authenticated', not
@@ -84,17 +121,20 @@ grant select on public.security_events to authenticated;
 --        the method 'oauth_provider/authorization_code'; either one makes this
 --        false, so an agent can never satisfy the helper by accident. Agents
 --        reach a vault only through 43's explicit opt-ins.
---      * `aal` = 'aal2' (authenticator app verified) OR `amr` holds a
---        'passkey' entry. `amr` is read in both shapes Auth can emit: objects
---        ({"method": "passkey", "timestamp": ...}) and bare strings.
+--      * EITHER `aal` = 'aal2' (authenticator app verified in this session)
+--        OR (`amr` holds a 'passkey' entry AND the account has a verified
+--        authenticator app right now). `amr` is read in both shapes Auth can
+--        emit: objects ({"method": "passkey", "timestamp": ...}) and bare
+--        strings.
 --      * the token was issued AFTER the account's last reset. A reset deletes
 --        the sessions (no refresh), but an access token already in the wild
 --        lives up to an hour; this closes that window immediately. A lost
 --        device's token stops being strong the moment the admin clicks.
 --
---    Security INVOKER on purpose: it reads only the caller's own JWT and the
---    caller's own security_events rows (allowed by the select policy above).
---    Fail closed: any missing claim yields false.
+--    Security INVOKER: it reads the caller's own JWT, the caller's own
+--    security_events rows (allowed by the select policy above), and the one
+--    boolean from has_verified_authenticator(). Fail closed: any missing
+--    claim yields false.
 --
 --    Use it in policies as `(select public.is_strong_session())` so Postgres
 --    evaluates it once per statement.
@@ -133,7 +173,10 @@ as $$
     )
     and (
       claims.j ->> 'aal' = 'aal2'
-      or exists (select 1 from methods where method = 'passkey')
+      or (
+        exists (select 1 from methods where method = 'passkey')
+        and (select public.has_verified_authenticator())
+      )
     )
     and jsonb_typeof(claims.j -> 'iat') = 'number'
     and not exists (
@@ -415,7 +458,8 @@ begin
     return query execute $q$
       select p.id,
              exists (select 1 from auth.mfa_factors f
-                      where f.user_id = p.id and f.status = 'verified'),
+                      where f.user_id = p.id and f.status::text = 'verified'
+                        and f.factor_type::text = 'totp'),
              (select count(*)::integer from auth.webauthn_credentials w
                where w.user_id = p.id)
         from public.profiles p
@@ -424,7 +468,8 @@ begin
     return query
       select p.id,
              exists (select 1 from auth.mfa_factors f
-                      where f.user_id = p.id and f.status = 'verified'),
+                      where f.user_id = p.id and f.status::text = 'verified'
+                        and f.factor_type::text = 'totp'),
              0
         from public.profiles p;
   end if;
