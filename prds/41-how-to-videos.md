@@ -145,8 +145,8 @@ Truly private video, editing or trimming, comments, and long-form family films (
 ## Implementation (slice 1, built 2026-11-29, PR #70)
 
 ### Key files
-- **Migration** `supabase/migrations/20261129000001_property_videos.sql`: `property_videos` (the data model above, all slice-2 columns included so slice 2 needs no table change) and `property_video_uploads` (the upload audit log), RLS, PRD-26 restrictive `is_active()` policies, and a guard trigger that makes audit rows append-only.
-- **Negative suite** `supabase/tests/prd41-property-videos.sql`: 34 self-checking cases inside one rolled-back transaction, safe to run on prod. Covers guest scoping, deactivated, member/adder/property-admin/site-admin delete rules, insert attribution, the ID/tag CHECKs, and audit-row tamper and delete attempts.
+- **Migration** `supabase/migrations/20261129000001_property_videos.sql`: `property_videos` (the data model above, all slice-2 columns included so slice 2 needs no table change) and `property_video_uploads` (the upload audit log), RLS, PRD-26 restrictive `is_active()` policies, and guard triggers. On `property_videos` they freeze `property_id`, `youtube_id`, `added_by`, `created_at` and the approval fields (`summary_status`, `approved_by`), on update and on insert. On `property_video_uploads` they make audit rows append-only.
+- **Negative suite** `supabase/tests/prd41-property-videos.sql`: 44 self-checking cases inside one rolled-back transaction, safe to run on prod. Covers guest scoping, deactivated, member/adder/property-admin/site-admin delete rules, insert attribution, the ID/tag CHECKs, the column guard (the reviewer's X1 to X6: re-attributing, forging approval, swapping the clip, moving a video between properties), and audit-row tamper, backdate and delete attempts.
 - **YouTube client** `src/lib/youtube/channel.ts` (server-only: token refresh, resumable session, `videos.list` status, connect/exchange with the channel check), `src/lib/youtube/ids.ts` (browser-safe link parsing, thumbnail/embed URLs, limits), `src/lib/youtube/resumable-upload.ts` (browser chunked upload with resume).
 - **Actions** `src/app/(app)/properties/[slug]/videos/actions.ts`: `addVideoByLink`, `startVideoUpload`, `finishVideoUpload`, `refreshVideoProcessing`, `updateVideo`, `moveVideo`, `saveVideoTranscript`, `removeVideo`. Every write records a `property_video` revision.
 - **UI** `videos/how-to-videos-section.tsx` (server, placed under the editorial chapters on `/properties/[slug]`), `videos/video-tile.tsx`, `videos/add-video-sheet.tsx`.
@@ -159,7 +159,8 @@ Truly private video, editing or trimming, comments, and long-form family films (
 - **How the refresh token gets to Vercel.** The site can't write its own env, and storing the token in the database would need a definer function any member could call. So the callback page shows it **once**, only to the site admin who authorized it and only after the channel check passes, to paste into `YOUTUBE_REFRESH_TOKEN` (Production only). A token from the wrong channel is revoked on the spot. State is a 24-byte random value in an httpOnly cookie, compared in constant time.
 - **The standing credential, recorded as the exception.** `YOUTUBE_REFRESH_TOKEN` is the site's one standing third-party credential. Scopes are `youtube.upload` + `youtube.readonly` only: it can't edit or delete videos. Production-only env. Revocation steps live on `/admin/youtube`.
 - **Env gating.** Without the four `YOUTUBE_*` vars the upload tab is hidden and the sheet shows only Paste a Link. So previews and local dev work, and the paste path is the fallback if Google ever locks unverified uploads to private.
-- **`finishVideoUpload` verifies with YouTube.** Before linking, it checks that the reported video exists **on the configured family channel** and belongs to an audit row the caller started. A browser can't report an arbitrary video as its upload.
+- **`finishVideoUpload` verifies with YouTube.** Before linking, it checks that the reported video exists **on the configured family channel** and belongs to an audit row the caller started. It then claims that row atomically (`youtube_id is null` → set), so one audit row links exactly one video. A browser can't report an arbitrary video as its upload.
+- **Column guard (from review of `ae14598`).** The update policy is deliberately broad (wiki posture), so the columns other rules depend on are frozen by trigger rather than by policy. Without it, a member could rewrite `added_by` to delete anyone's video, swap `youtube_id` to an unchecked video, move a video to a property they admin, or mark a summary approved. The audit insert policy also pins `started_at = now()`, so the log can't be backdated.
 - **Session URI origin.** The server opens the session with the browser's own `Origin` header (www vs apex matters for CORS), falling back to `NEXT_PUBLIC_SITE_URL`.
 - **Resume.** XHR (fetch has no upload progress), 8 MiB chunks, exponential backoff up to 30 s, waits for `online`, and a status query (`bytes */N`) after any failure. After 10 consecutive failures it stalls with **Try Again**, which resumes from YouTube's offset rather than restarting. A lost final response is recovered from the status query's body. If CORS hides `Range`, it assumes the chunk landed and self-corrects on the next mismatch (covered by the checks). The session URI lives only in component memory.
 - **Limits.** 4 GB and 15 minutes (YouTube's own cap for channels without phone verification), both checked in the browser before uploading. Size and MIME are re-checked on the server.
@@ -171,7 +172,7 @@ Truly private video, editing or trimming, comments, and long-form family films (
 
 ### Verification so far
 - `tsc`, `eslint` (whole repo) and `next build` pass.
-- All migrations, including this one, applied cleanly to a local Postgres 16 with Supabase auth/storage stubs. Negative suite **34/34**. A mutation check (dropping the delete and active-only policies) fails 8 cases, so the suite does catch regressions.
+- All migrations, including this one, applied cleanly to a local Postgres 16 with Supabase auth/storage stubs. Negative suite **44/44**. Mutation checks: dropping the delete and active-only policies fails 8 cases, and dropping the column guards fails 12, so the suite catches regressions.
 - `evals/videos/youtube-check.mts` **82/82**.
 - Visual check of the section, tiles, processing state and sheet at desktop and iPhone width (throwaway preview route, not committed).
 
@@ -186,6 +187,7 @@ Truly private video, editing or trimming, comments, and long-form family films (
 - Set a Google Cloud budget/quota alert on the project (security table).
 
 ### Follow-ups
-- Slice 2: caption fetch decision, Claude summary proposal, approve UI, "Steps" under the player, eval. A guard on `summary_status`/`approved_by` belongs there (today nothing writes them).
+- Slice 2: caption fetch decision, Claude summary proposal, approve UI, "Steps" under the player, eval.
+- **Slice 2 must** replace the approval freeze in `property_videos_guard()`. Moving to `approved` requires `approved_by = auth.uid()`. Editing the summary, steps, tags or equipment of an approved row resets it to `proposed`. Agents (43 s1b) trust "approved", so it must never be forgeable.
 - If the CSP flips to enforcing (PRD 28), re-check the YouTube hosts above.
 

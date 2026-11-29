@@ -324,6 +324,11 @@ export async function finishVideoUpload(
   if (!audit || audit.property_id !== propertyId) {
     return { status: "error", message: "That upload wasn't found." };
   }
+  // One audit row links exactly one video: a row already completed can't be
+  // reused to link another family-channel video.
+  if (audit.youtube_id) {
+    return { status: "error", message: "That upload has already been added." };
+  }
 
   // Confirm with YouTube that this video exists on the FAMILY channel, so a
   // browser can't link an arbitrary video and call it an upload.
@@ -341,14 +346,20 @@ export async function finishVideoUpload(
     };
   }
 
-  await supabase
+  const fields = validateFields(input.title, input.description);
+  if ("error" in fields) return { status: "error", message: fields.error };
+
+  // Claim the audit row. `is(youtube_id, null)` makes this the race-safe
+  // check: if two requests finish the same upload, only one updates a row.
+  const { data: claimed } = await supabase
     .from("property_video_uploads")
     .update({ youtube_id: input.youtubeId, completed_at: new Date().toISOString() })
     .eq("id", audit.id)
-    .is("youtube_id", null);
-
-  const fields = validateFields(input.title, input.description);
-  if ("error" in fields) return { status: "error", message: fields.error };
+    .is("youtube_id", null)
+    .select("id");
+  if (!claimed || claimed.length !== 1) {
+    return { status: "error", message: "That upload has already been added." };
+  }
 
   const saved = await insertVideo({
     supabase,

@@ -116,6 +116,74 @@ create policy "property_videos: active only" on public.property_videos
   as restrictive for all to authenticated
   using (public.is_active()) with check (public.is_active());
 
+-- Column guard. The update policy is deliberately broad (any active member may
+-- edit, wiki posture), so the columns the OTHER rules depend on are frozen
+-- here, for every caller:
+--
+--   * added_by        is who the delete policy trusts; rewriting it to
+--                     yourself would let any member delete anyone's video;
+--   * property_id     decides who can read it (guest grants) and which
+--                     property admin may delete it;
+--   * youtube_id      was checked against the family channel (site upload) or
+--                     chosen by the adder (pasted link); swapping it would point
+--                     the tile at an unchecked video. To change the clip, remove
+--                     it and add the new one;
+--   * created_at      is history;
+--   * summary_status / approved_by
+--                     are the human-approval record that agents trust (PRD 43
+--                     serves "approved summaries"). Nothing in slice 1 writes
+--                     them, so they are frozen outright. Slice 2 owns the
+--                     approval flow and must replace this branch with "moving to
+--                     approved requires approved_by = auth.uid(), and editing an
+--                     approved summary resets it to proposed".
+--
+-- Editing title, description, order, transcript and processing state is all
+-- the app does, and stays open.
+create or replace function public.property_videos_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.property_id is distinct from old.property_id
+     or new.youtube_id is distinct from old.youtube_id
+     or new.added_by is distinct from old.added_by
+     or new.created_at is distinct from old.created_at then
+    raise exception 'a video''s property, YouTube ID, adder and creation time can''t be changed'
+      using errcode = '42501';
+  end if;
+  if new.summary_status is distinct from old.summary_status
+     or new.approved_by is distinct from old.approved_by then
+    raise exception 'summary approval isn''t editable yet (PRD 41 slice 2)'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger property_videos_guard
+  before update on public.property_videos
+  for each row execute function public.property_videos_guard();
+
+-- The same freeze on insert: a new row can't arrive pre-approved.
+create or replace function public.property_videos_insert_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.summary_status <> 'none' or new.approved_by is not null then
+    raise exception 'a new video can''t arrive with an approved summary'
+      using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+create trigger property_videos_insert_guard
+  before insert on public.property_videos
+  for each row execute function public.property_videos_insert_guard();
+
 -- ============================================================================
 -- property_video_uploads: one audit row per site upload (PRD 41 security
 -- table: "an audit row per upload (who, when, video ID)").
@@ -155,6 +223,8 @@ create policy "property_video_uploads: member insert own"
     and user_id = (select auth.uid())
     and youtube_id is null
     and completed_at is null
+    -- No backdating: the audit log records when the upload really started.
+    and started_at = now()
   );
 
 -- Completing your own row is the only update. The column guard below stops it

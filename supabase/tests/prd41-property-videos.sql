@@ -149,6 +149,25 @@ select pg_temp.check('a youtube_id that isn''t an ID is refused (no URLs/markup)
   $q$insert into public.property_videos (property_id, youtube_id, title, added_by) values ('41000000-0000-0000-0000-0000000000a1', '"><script>x', 'x', '41000000-0000-0000-0000-00000000000c')$q$, 'error');
 select pg_temp.check('an unknown timing tag is refused',
   $q$update public.property_videos set timing_tags = array['whenever'] where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'error');
+-- Column guard (review of ae14598: X1-X6).
+select pg_temp.check('X1 member can''t rewrite added_by to themselves',
+  $q$update public.property_videos set added_by = '41000000-0000-0000-0000-00000000000c' where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'error');
+select pg_temp.check('X2 so they still can''t delete someone else''s video',
+  $q$delete from public.property_videos where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'rows:0');
+select pg_temp.check('X3 member can''t forge a summary approval',
+  $q$update public.property_videos set summary_status = 'approved', approved_by = '41000000-0000-0000-0000-00000000000c' where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'error');
+select pg_temp.check('X3b member can''t set summary_status alone',
+  $q$update public.property_videos set summary_status = 'proposed' where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'error');
+select pg_temp.check('X4 member can''t swap the youtube_id',
+  $q$update public.property_videos set youtube_id = 'zzzzzzzzzzz' where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'error');
+select pg_temp.check('X5 member can''t rewrite created_at',
+  $q$update public.property_videos set created_at = now() - interval '1 year' where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'error');
+select pg_temp.check('a video can''t be inserted pre-approved',
+  $q$insert into public.property_videos (property_id, youtube_id, title, added_by, summary_status, approved_by) values ('41000000-0000-0000-0000-0000000000a1', 'yyyyyyyyyyy', 'x', '41000000-0000-0000-0000-00000000000c', 'approved', '41000000-0000-0000-0000-00000000000c')$q$, 'error');
+select pg_temp.check('member CAN still edit order and transcript',
+  $q$update public.property_videos set sort_order = 5, transcript = 'Edited.', transcript_source = 'manual' where id = '41000000-0000-0000-0000-0000000000b1'$q$, 'rows:1');
+select pg_temp.check('member can''t insert a backdated audit row',
+  $q$insert into public.property_video_uploads (user_id, property_id, title, file_size, started_at) values ('41000000-0000-0000-0000-00000000000c', '41000000-0000-0000-0000-0000000000a1', 'x', 1, now() - interval '2 days')$q$, 'error');
 select pg_temp.check('member sees only their OWN upload audit rows',
   $q$select 1 from public.property_video_uploads$q$, 'count:1');
 select pg_temp.check('member can''t open an audit row for someone else',
@@ -168,6 +187,8 @@ select pg_temp.check('audit rows can''t be deleted (daily limit can''t be reset)
 
 -- ===================================================== PROPERTY ADMIN (pam)
 select pg_temp.act_as('41000000-0000-0000-0000-00000000000d');
+select pg_temp.check('X6 property admin can''t move a video onto their property',
+  $q$update public.property_videos set property_id = '41000000-0000-0000-0000-0000000000a1' where id = '41000000-0000-0000-0000-0000000000b2'$q$, 'error');
 select pg_temp.check('property admin can''t delete on a property they don''t admin',
   $q$delete from public.property_videos where id = '41000000-0000-0000-0000-0000000000b2'$q$, 'rows:0');
 select pg_temp.check('property admin CAN delete another member''s video on their property',
