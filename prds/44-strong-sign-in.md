@@ -24,7 +24,7 @@ The site signs people in with emailed links, so **a member's inbox is the key to
 
 ## First build step (pins the design)
 
-Sign in with a passkey on a preview deployment, decode the issued access token, and record:
+Sign in with a passkey on the **passkey test host** (see Host check below), decode the issued access token, and record:
 - the exact `amr` method value for a passkey sign-in;
 - whether passkey sign-in already yields `aal2`;
 - how `amr` behaves across token refresh.
@@ -34,6 +34,8 @@ Write `is_strong_session()` against what's actually observed, and put the decode
 ## Verification recipe
 
 - Email-link-only session → `is_strong_session()` false. TOTP-completed → true. Passkey sign-in → true. After an admin reset → false until re-enrolled.
+- **Host check:** prod serves from `https://www.mathiesonfamily.app` (the apex redirects there). The RP ID `mathiesonfamily.app` covers both hosts, but Supabase's allowed origins must list the `www` origin exactly, or registration fails on prod. Test on the `www` host.
+- **Where passkeys can be tested:** Supabase only accepts origins on `mathiesonfamily.app` or a subdomain, so **`localhost` and `*.vercel.app` previews can't do passkeys** (it rejected `http://localhost:3000`). For pre-merge testing, Dan assigns a subdomain (e.g. `passkey-test.mathiesonfamily.app`) to this PR's branch in Vercel → Domains and adds it to the allowed origins. Remove both after 44 merges. TOTP and everything else can still be tested locally.
 - Passkey registration and sign-in work on iPhone Safari, Android Chrome, and desktop Chrome and Safari. An origin outside the RP ID fails cleanly.
 - `tsc`, `eslint` and `next build` must all pass.
 - **Beta fallback:** if the passkey API breaks, TOTP still yields a strong session, so nobody is locked out of a vault.
