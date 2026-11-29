@@ -204,7 +204,11 @@ evals/trust-note/                     # handwriting OCR eval (required before sl
 The same protection as [42](42-personal-finance-vault.md) §1, applied here: trust documents are equally sensitive, and an emailed sign-in link makes the inbox the key.
 - **Depends on [44 — Strong Sign-In](44-strong-sign-in.md).** A migration adds 44's `is_strong_session()` (passkey sign-in, or TOTP completed) to every read path: `trust_documents`, `trust_document_pages`, `trust_annotations`, `trust_document_access` reads, `can_read_trust_object()` (storage), and the manager-only writes.
 - **Agent tokens ([43](43-agent-connector.md))** need their own rule: trust reads by an agent require an explicit per-agent opt-in, the same shape as 43's finance opt-in. Otherwise an agent token can never satisfy aal2 and is silently locked out. Decide during the build whether trust gets its own consent checkbox or shares the finance one. Recommendation: its own, unticked.
-- **Rollout order matters, because the vault is live**: 44 ships first, both managers (Dad, Dan) register a passkey or authenticator app, and only then is this migration applied. Otherwise the managers lock themselves out. Granted guests (adviser, accountant) must enroll before their next visit, and the page explains why.
+- **Rollout order matters, because the vault is live**: 44 ships first, both managers (Dad, Dan) **enroll an authenticator app** (and a passkey too if they like), and only then is this migration applied. A passkey alone doesn't count (Dan, 2026-11-29: Supabase lets an email-link session add a passkey to an account with no authenticator app, so 44 counts a passkey as strong only when the account also has a verified app).
+- **The vault UI says this plainly**, with the same treatment as [42 §1](42-personal-finance-vault.md):
+  - the locked screen for someone without an authenticator app explains why a passkey alone isn't enough and offers **Set Up Authenticator App**;
+  - the page that grants a guest access says they'll need one;
+  - there's no "safe even if your email is compromised" claim for accounts without an app. Otherwise the managers lock themselves out. Granted guests (adviser, accountant) must enroll before their next visit, and the page explains why.
 - Re-run the negative suite with an email-link-only session (must see nothing) and a strong session (unchanged behavior). Vault pages wrap in 44's `<RequireStrongSession>`.
 
 ## Slice 5 — intelligent import (decided by Dan, 2026-11-28)

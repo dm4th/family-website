@@ -53,6 +53,16 @@ Dan: "I'm more worried about compromised access to financial data." So this PRD 
 
 The site signs people in with an emailed link, so **whoever controls a member's inbox controls their session**. Every finance table and the `personal` bucket's storage policies require **`is_strong_session()`** (passkey sign-in, or TOTP completed), which comes from **[44 — Strong Sign-In](44-strong-sign-in.md)**: passkeys preferred, authenticator app as fallback, recovery codes, and admin reset that grants no access. Vault pages wrap in 44's `<RequireStrongSession>` with the 15-minute idle re-prompt. **44 must ship first.** This PRD only applies the helper.
 
+**Decided by Dan, 2026-11-29: the authenticator app is what unlocks the vault.**
+- **What 44 decided:** a passkey sign-in counts as strong **only on an account that also has a verified authenticator app**; an authenticator-app sign-in is strong on its own.
+- **Why:** Supabase lets an email-link session add a passkey to any account without an authenticator app. Someone with the inbox could register their own passkey, and it would look the same as the member's.
+- **The vault UI must say this plainly**, in Advisory tone with no alarm, in three places:
+  1. **The locked vault screen**, for an owner or grantee without an authenticator app. Instead of "Confirm it's you", show a short explanation and a **Set Up Authenticator App** button that leads to Account → Security. Suggested copy (adjust to the copy rules): "Your finances need an authenticator app as well as your sign-in. A passkey alone isn't enough here: anyone who got into your email could add one of their own. With an authenticator app set up, nobody can add a passkey without a code from it. After that, Face ID opens the vault."
+  2. **The share dialog**, when the owner shares a section. Say the person they share with must set up an authenticator app before they can open it.
+  3. **The vault's empty or first-run state**, which explains the requirement before the owner uploads anything.
+- **Copy rules:** never promise "safe even if your email is compromised" for an account without an app. Mention the iPhone's built-in Passwords app as an easy authenticator.
+- **Tests:** add to the negative suite an owner with a passkey session and no verified app, whose reads must be refused. Add to the walk that the locked screen shows the authenticator-app explanation, not the plain step-up prompt.
+
 ### 2. App-layer envelope encryption (vs. anyone with database-level access)
 
 RLS stops site users. It doesn't stop **database-level access**: the Supabase dashboard, the Supabase CLI on any operator machine (including the Mac mini), backups, or a Supabase-side breach. So finance content is encrypted **before** it's stored:
