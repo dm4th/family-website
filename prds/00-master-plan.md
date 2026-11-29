@@ -12,7 +12,7 @@ If you're a contributor (human or agent) picking up work on a specific feature:
 
 1. **Read [CLAUDE.md](../CLAUDE.md)** — project conventions (stack, Supabase keys, Next.js 16 proxy rename, admin tiers, "update PRDs when finishing a chunk").
 2. **Building PRDs 40–44? Go to the [Build sequence](#build-sequence-for-prds-4044-agreed-2026-11-28) instead of the Active queue.** Pick the **first ⬜ line (top to bottom) whose "Needs" are all met**: every predecessor line shows ✅ and every owner action it needs is ticked. **Claim it before writing code:** run `gh pr list --state open --search "PRD in:title"` to make sure nobody has it, open a **draft PR** titled per the [review protocol](../CLAUDE.md) (e.g. `PRD 44: strong sign-in`), and set the line to 🔨 with the PR number in that PR. If no line is pickable, stop and tell Dan which owner action or predecessor is blocking. Never start a line whose needs aren't met.
-   For anything else, skim the "Active queue" below to find the right PRD.
+   **Only work outside the Build sequence (e.g. PRD 31) when Dan names it.** The Active queue and the review queue are history and backlog, not a default.
 3. **Read the per-feature PRD top-to-bottom.** Each unshipped PRD has a `Status`, `Onboarding`, `Pre-flight decisions`, `Likely file layout`, and `Verification recipe` section that should give you everything you need to start.
 4. **Check [supabase/README.md](../supabase/README.md)** if your work involves migrations.
 5. **Consult the skills at `.agents/skills/`** for Supabase patterns (the `supabase` and `supabase-postgres-best-practices` skills are more current than training data).
