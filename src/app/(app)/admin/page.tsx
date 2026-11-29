@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { BriefingPanel, PageIntro } from "@/components/shell";
+import { Button } from "@/components/ui/button";
 import { MembersSection } from "./members-section";
 import { InvitationsSection } from "./invitations-section";
 import { PropertiesSection } from "./properties-section";
@@ -154,6 +155,19 @@ export default async function AdminPage() {
               status: p.status as "active" | "maintenance" | "inactive",
             }))}
           />
+        </Section>
+      </BriefingPanel>
+
+      <BriefingPanel>
+        <Section
+          title="Family YouTube Channel"
+          description="How-To Videos upload to an unlisted family channel. Connect it, check it, see recent uploads, and find the revocation steps."
+        >
+          <div>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/youtube">YouTube Settings</Link>
+            </Button>
+          </div>
         </Section>
       </BriefingPanel>
 

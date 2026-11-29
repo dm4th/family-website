@@ -1,7 +1,7 @@
 # 44 — Strong Sign-In (Passkeys + Authenticator App)
 
 **Phase**: 3 (foundation) · **Depends on**: nothing to build. **Owner actions before build:** enable passkeys in the Supabase dashboard and choose the **RP ID** (`mathiesonfamily.app`; it can't be changed later without breaking every enrolled passkey). Confirm TOTP MFA is enabled.
-**Status**: 🔍 **built 2026-11-29, in review (PR #69).** Not yet applied to prod. The on-device passkey checks in "Still to verify on a device" below are open and need the passkey test host. Signed off by Dan (PR #63 merged 2026-11-28).
+**Status**: ✅ **shipped (PR #69, 2026-11-29).** The passkey walk on `www` happens after merge and is still to be recorded below; 40 s4 and 42 s1 wait for it. Signed off by Dan (PR #63 merged 2026-11-28).
 **Used by**: [40](40-trust-document-vault.md) slice 4 (two-factor on the trust vault), [42](42-personal-finance-vault.md) (every finance policy), and [43](43-agent-connector.md) (finance and trust opt-ins at consent require a strong session).
 **Parallel-safe with**: 41 and 43 slice 1. It adds an account-security page, a SQL helper and sign-in UI. It changes **no existing policy**. Consumers apply the helper in their own slices.
 
@@ -35,6 +35,7 @@ Write `is_strong_session()` against what's actually observed, and put the decode
 
 - Email-link-only session → `is_strong_session()` false. TOTP-completed → true. Passkey sign-in → true. After an admin reset → false until re-enrolled.
 - **Host check:** prod serves from `https://www.mathiesonfamily.app` (the apex redirects there). The RP ID `mathiesonfamily.app` covers both hosts, but Supabase's allowed origins must list the `www` origin exactly, or registration fails on prod. Test on the `www` host.
+- **Superseded 2026-11-29:** Dan dropped the test subdomain; passkeys are verified on `www` after merge (see Implementation → Verification on prod). The original plan follows for the record.
 - **Where passkeys can be tested:** Supabase only accepts origins on `mathiesonfamily.app` or a subdomain, so **`localhost` and `*.vercel.app` previews can't do passkeys** (it rejected `http://localhost:3000`). For pre-merge testing, Dan assigns a subdomain (e.g. `passkey-test.mathiesonfamily.app`) to this PR's branch in Vercel → Domains and adds it to the allowed origins. Remove both after 44 merges. TOTP and everything else can still be tested locally.
 - Passkey registration and sign-in work on iPhone Safari, Android Chrome, and desktop Chrome and Safari. An origin outside the RP ID fails cleanly.
 - `tsc`, `eslint` and `next build` must all pass.
@@ -60,7 +61,7 @@ Replacing email links entirely, phone/SMS factors (paid and weaker), and applyin
 
 ### What a strong session looks like (the "first build step")
 
-The build session had no passkey test host and no device, so the claims below were **read from the Supabase Auth server source** (`supabase/auth`, `master` on 2026-11-29: `internal/models/factor.go`, `amr.go`, `sessions.go`, `internal/tokens/service.go`, `internal/api/passkey_authentication.go`). They are **not yet observed on a real token**. Confirming them on the test host is the first item under "Still to verify on a device".
+The build session had no device, so the claims below were **read from the Supabase Auth server source** (`supabase/auth`, `master` on 2026-11-29: `internal/models/factor.go`, `amr.go`, `sessions.go`, `internal/tokens/service.go`, `internal/api/passkey_authentication.go`). They are **not yet observed on a real token**. Confirming them is step 2 of "Verification on prod, after merge".
 
 | Question | Answer from the source |
 |---|---|
@@ -115,8 +116,8 @@ Dan chose **option 1, plus the enrollment email**:
 ### Key files
 
 ```
-supabase/migrations/20261129000001_strong_session.sql   # helper, security_events, recovery codes, admin reset
-supabase/tests/prd44-strong-session.sql                 # 42-check negative suite
+supabase/migrations/20261129000002_strong_session.sql   # helper, security_events, recovery codes, admin reset
+supabase/tests/prd44-strong-session.sql                 # 43-check negative suite
 src/lib/supabase/client.ts                              # experimental passkey flag on the browser client
 src/lib/auth/strong-session.ts                          # client-safe: confirm helpers, error copy, idle bookkeeping
 src/lib/auth/strong-session-server.ts                   # isStrongSession() (asks the database)
@@ -149,23 +150,32 @@ create policy "trust_documents: strong session" on public.trust_documents
 
 `noAuthenticator` is optional; without it a user with no app sees the shared explanation. The boundary never renders its children for a weak session, so no vault query runs. RLS is still the guarantee.
 
-### Verification done
+### Verification done before merge
 
 - `tsc`, `eslint` and `next build` pass.
-- The negative suite passes 42 of 42 (including: passkey with no app is false, with a verified app true, with an unverified app false, and false again after an admin reset removes the app) against a local Postgres 16 with stand-ins for the `auth` schema (`auth.jwt()`, `auth.uid()`, `auth.sessions`, `auth.mfa_factors`, `auth.webauthn_credentials`). It has **not** been run against a real Supabase database. Output is in the PR.
+- The negative suite matches every `EXPECT` (43 checks), on a local Postgres 16 with stand-ins for the `auth` schema and **prod's default privileges** (`anon` granted EXECUTE on new public functions). The reviewer ran it independently on a prod-shaped scratch database. It is deliberately not run on prod, because it commits fixture accounts.
+- **Rights on prod** (reviewer, read-only query, 2026-11-29): `auth.webauthn_credentials` exists, and `postgres` can select and delete on `auth.mfa_factors`, delete on `auth.sessions`, and delete on `auth.webauthn_credentials`. So the lookup and both reset functions have what they need.
 - The login page renders, and the passkey button fails cleanly with a plain-language message when the ceremony can't complete.
 
-### Still to verify on a device (needs the passkey test host)
+Two fixes came out of the reviewer's run: the migration was renamed to `20261129000002` (`…000001` was already taken on prod by PRD 41's migration, so `db push` would have skipped this one), and every function is revoked from `anon` as well as `public` (prod's default privileges grant `anon` EXECUTE by name).
 
-These need Dan to point a subdomain at this branch and add it to Supabase's allowed origins (see Verification recipe). Nothing below could be checked from the build container.
+### Verification on prod, after merge (plan changed by Dan, 2026-11-29)
 
-1. **Decode a real passkey token** and confirm `amr` contains `passkey` and `aal` is `aal1`. If the hosted Auth version differs from `master`, adjust the helper.
-2. **Confirm on the real project that an app-protected account refuses** a new factor, a new passkey and removal of the app from an email-link session (the source says it does; the decision above depends on it).
-3. **Do the definer functions have rights on `auth.mfa_factors` and `auth.webauthn_credentials` in prod?** `has_verified_authenticator()` needs select on `auth.mfa_factors` (if it lacks it, every passkey session reads as not strong, which fails closed), and the reset functions need delete. PRD 26's `revoke_user_sessions()` already deletes from `auth.sessions` this way, but the passkey table is new. Run the negative suite against a Supabase branch or the prod database before relying on admin reset.
-4. The full walk: register and sign in with a passkey on iPhone Safari, Android Chrome, desktop Chrome and Safari, on the `www` host; TOTP enroll, step-up, recovery code, and admin reset end to end.
-5. After merge, remove the test subdomain from Vercel and from Supabase's allowed origins.
+Dan dropped the `passkey-test` subdomain and the pre-merge device walk. Verifying on `www` after merge is safe for 44: the migration is additive and changes no policy, nothing consumes `is_strong_session()` yet, and if the passkey `amr` value turns out different the helper fails closed while an authenticator-app code still gives a strong session.
+
+The reviewer applies the migration. Then Dan, on `https://www.mathiesonfamily.app`:
+
+1. Enroll the authenticator app, then add a passkey.
+2. Sign in with the passkey and record the decoded `aal` and `amr` here (the claims only, never the token). Expected: `aal1`, and an `amr` entry with method `passkey`.
+3. Sign in by email link only and confirm that adding a passkey and removing the app are both refused without a code.
+
+**Recorded result:** _not yet walked._
+
+If `amr` is not `passkey`, a follow-up PR fixes the helper **before 40 s4 or 42 s1 start**. Both lines in the build sequence now need "44's prod walk recorded".
+
+Also worth a pass when convenient, none of it blocking: recovery-code use, admin reset end to end (including the email), and passkey sign-in on iPhone Safari, Android Chrome, desktop Chrome and desktop Safari.
 
 ### Follow-ups
 
-- If Supabase's native recovery codes reach supabase-js, consider moving to them and dropping `strong_session_recovery_codes`.
+- Supabase's native recovery codes look close (`auth.mfa_recovery_code_sets` and `auth.mfa_recovery_codes` already exist on prod). When supabase-js exposes them, consider moving to them and dropping `strong_session_recovery_codes`.
 - Using a recovery code doesn't email the member yet (an admin reset does). Worth adding if recovery codes see real use.

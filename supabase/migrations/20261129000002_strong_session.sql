@@ -38,6 +38,12 @@
 -- revoke_user_sessions(). The app has no service-role key in its runtime, and
 -- this is not the change to introduce one.
 
+--
+-- GRANTS: every function below is revoked from `public` AND `anon`. On this
+-- project the default privileges grant EXECUTE on new public functions to
+-- `anon` by name (pg_default_acl: anon=X/postgres), which a revoke from
+-- `public` alone does not remove.
+
 set search_path = public, extensions;
 
 -- ============================================================================
@@ -108,7 +114,7 @@ as $$
   );
 $$;
 
-revoke all on function public.has_verified_authenticator() from public;
+revoke all on function public.has_verified_authenticator() from public, anon;
 grant execute on function public.has_verified_authenticator() to authenticated;
 
 -- ============================================================================
@@ -191,7 +197,7 @@ as $$
   from claims;
 $$;
 
-revoke all on function public.is_strong_session() from public;
+revoke all on function public.is_strong_session() from public, anon;
 grant execute on function public.is_strong_session() to authenticated;
 
 -- ============================================================================
@@ -276,7 +282,7 @@ begin
 end;
 $$;
 
-revoke all on function public.generate_recovery_codes() from public;
+revoke all on function public.generate_recovery_codes() from public, anon;
 grant execute on function public.generate_recovery_codes() to authenticated;
 
 -- How many unused codes the caller has left.
@@ -293,7 +299,7 @@ as $$
      and used_at is null;
 $$;
 
-revoke all on function public.recovery_codes_remaining() from public;
+revoke all on function public.recovery_codes_remaining() from public, anon;
 grant execute on function public.recovery_codes_remaining() to authenticated;
 
 -- Redeem one code. On a match: burn it, remove the caller's authenticator-app
@@ -374,7 +380,7 @@ begin
 end;
 $$;
 
-revoke all on function public.redeem_recovery_code(text) from public;
+revoke all on function public.redeem_recovery_code(text) from public, anon;
 grant execute on function public.redeem_recovery_code(text) to authenticated;
 
 -- ============================================================================
@@ -436,7 +442,7 @@ begin
 end;
 $$;
 
-revoke all on function public.admin_reset_strong_signin(uuid) from public;
+revoke all on function public.admin_reset_strong_signin(uuid) from public, anon;
 grant execute on function public.admin_reset_strong_signin(uuid) to authenticated;
 
 -- What each member has enrolled, for the admin roster (so the reset button
@@ -476,5 +482,5 @@ begin
 end;
 $$;
 
-revoke all on function public.admin_strong_signin_status() from public;
+revoke all on function public.admin_strong_signin_status() from public, anon;
 grant execute on function public.admin_strong_signin_status() to authenticated;

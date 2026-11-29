@@ -1,5 +1,5 @@
 -- PRD 44 verification: run as postgres against a Supabase DB that has had
--- 20261129000001_strong_session.sql applied.
+-- 20261129000002_strong_session.sql applied.
 --
 -- What this proves:
 --   * is_strong_session() is true ONLY for an authenticator-verified (aal2)
@@ -16,7 +16,9 @@
 --
 -- Same idiom as prd27/prd36: assume a JWT via set_config exactly as PostgREST
 -- does. Unlike those, several steps must persist (codes, resets), so the suite
--- commits as it goes and removes its fixtures at the end.
+-- commits as it goes and removes its fixtures at the end. For that reason run
+-- it on a scratch or branch database, NOT on prod: with ON_ERROR_STOP off, a
+-- failure part-way could leave the fixture accounts behind in auth.users.
 \set ON_ERROR_STOP off
 \set QUIET on
 \pset tuples_only on
@@ -102,6 +104,15 @@ select public.is_strong_session(), public.has_verified_authenticator(); rollback
 \echo '=== T4b anon may not call the factor lookup: EXPECT ERROR 42501'
 begin; set local role anon;
 select public.has_verified_authenticator(); rollback;
+
+\echo '=== T4c anon holds EXECUTE on none of the seven functions: EXPECT 0'
+select count(*) from pg_proc p
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in ('has_verified_authenticator', 'is_strong_session',
+                     'generate_recovery_codes', 'recovery_codes_remaining',
+                     'redeem_recovery_code', 'admin_reset_strong_signin',
+                     'admin_strong_signin_status')
+   and has_function_privilege('anon', p.oid, 'execute');
 
 \echo '=== T5 OAuth agent token carrying aal2 (client_id set): EXPECT f'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'agent_aal2', true) \g /dev/null

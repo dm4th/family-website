@@ -1,7 +1,7 @@
 # 41 — How-To Videos
 
 **Phase**: 2 · **Depends on**: nothing to build. Agent access comes through [43](43-agent-connector.md).
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17).
+**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. Slice 2 (transcripts and approved summaries) follows. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
 **Parallel-safe with**: most PRDs. It adds one table and a section on the property detail page. **Merge slice 1 before [43](43-agent-connector.md) slice 1b starts**, because 1b refactors property-page queries. **Owner actions before slice 1:** create the YouTube Brand channel and the Google Cloud project (YouTube Data API, OAuth consent screen published to Production), and turn on 2-step verification for both Google accounts.
 
 ---
@@ -141,3 +141,53 @@ Truly private video, editing or trimming, comments, and long-form family films (
 
 - Verify the `captions.download` behavior for auto-generated tracks on a Brand channel during slice 2.
 - If anyone ever needs a truly private video, that's the Supabase Storage path from the first draft (Pro plan).
+
+## Implementation (slice 1, built 2026-11-29, PR #70)
+
+### Key files
+- **Migration** `supabase/migrations/20261129000001_property_videos.sql`: `property_videos` (the data model above, all slice-2 columns included so slice 2 needs no table change) and `property_video_uploads` (the upload audit log), RLS, PRD-26 restrictive `is_active()` policies, and guard triggers. On `property_videos` they freeze `property_id`, `youtube_id`, `added_by`, `created_at` and the approval fields (`summary_status`, `approved_by`), on update and on insert. On `property_video_uploads` they make audit rows append-only.
+- **Negative suite** `supabase/tests/prd41-property-videos.sql`: 44 self-checking cases inside one rolled-back transaction, safe to run on prod. Covers guest scoping, deactivated, member/adder/property-admin/site-admin delete rules, insert attribution, the ID/tag CHECKs, the column guard (the reviewer's X1 to X6: re-attributing, forging approval, swapping the clip, moving a video between properties), and audit-row tamper, backdate and delete attempts.
+- **YouTube client** `src/lib/youtube/channel.ts` (server-only: token refresh, resumable session, `videos.list` status, connect/exchange with the channel check), `src/lib/youtube/ids.ts` (browser-safe link parsing, thumbnail/embed URLs, limits), `src/lib/youtube/resumable-upload.ts` (browser chunked upload with resume).
+- **Actions** `src/app/(app)/properties/[slug]/videos/actions.ts`: `addVideoByLink`, `startVideoUpload`, `finishVideoUpload`, `refreshVideoProcessing`, `updateVideo`, `moveVideo`, `saveVideoTranscript`, `removeVideo`. Every write records a `property_video` revision.
+- **UI** `videos/how-to-videos-section.tsx` (server, placed under the editorial chapters on `/properties/[slug]`), `videos/video-tile.tsx`, `videos/add-video-sheet.tsx`.
+- **Admin** `/admin/youtube` (status, upload audit log, revocation steps), `/admin/youtube/connect` (route handler), `/admin/youtube/callback` (code exchange, channel check, show-once token). Linked from `/admin`.
+- **Checks** `evals/videos/youtube-check.mts`: 82 checks. 28 for link parsing; the rest run the real upload code against a simulated YouTube upload server that drops connections, loses responses (including the final one), accepts partial chunks, returns 503s and hides the `Range` header. Every scenario must reassemble byte-identical. Run with `npx tsx evals/videos/youtube-check.mts`.
+- **CSP** (`next.config.ts`): `img-src` adds `i.ytimg.com`; `frame-src` adds `www.youtube-nocookie.com`. The upload PUTs go to `www.googleapis.com`, which `connect-src` already allowed for PRD 38.
+
+### Decisions made during build
+- **Two additions to the data model.** `processing_status` (`processing`/`ready`/`failed`) drives "Processing on YouTube…" and the poll. `property_video_uploads` is the audit row the security table asks for. It's written *before* any bytes move, so it also backs the 5-uploads-a-day limit (abandoned uploads count). It has no delete policy, and a trigger refuses rewriting who/when/size or swapping a completed video ID, so the limit can't be reset and the trail can't be edited.
+- **How the refresh token gets to Vercel.** The site can't write its own env, and storing the token in the database would need a definer function any member could call. So the callback page shows it **once**, only to the site admin who authorized it and only after the channel check passes, to paste into `YOUTUBE_REFRESH_TOKEN` (Production only). A token from the wrong channel is revoked on the spot. State is a 24-byte random value in an httpOnly cookie, compared in constant time.
+- **The standing credential, recorded as the exception.** `YOUTUBE_REFRESH_TOKEN` is the site's one standing third-party credential. Scopes are `youtube.upload` + `youtube.readonly` only: it can't edit or delete videos. Production-only env. Revocation steps live on `/admin/youtube`.
+- **Env gating.** Without the four `YOUTUBE_*` vars the upload tab is hidden and the sheet shows only Paste a Link. So previews and local dev work, and the paste path is the fallback if Google ever locks unverified uploads to private.
+- **`finishVideoUpload` verifies with YouTube.** Before linking, it checks that the reported video exists **on the configured family channel** and belongs to an audit row the caller started. It then claims that row atomically (`youtube_id is null` → set), so one audit row links exactly one video. A browser can't report an arbitrary video as its upload.
+- **Column guard (from review of `ae14598`).** The update policy is deliberately broad (wiki posture), so the columns other rules depend on are frozen by trigger rather than by policy. Without it, a member could rewrite `added_by` to delete anyone's video, swap `youtube_id` to an unchecked video, move a video to a property they admin, or mark a summary approved. The audit insert policy also pins `started_at = now()`, so the log can't be backdated.
+- **Session URI origin.** The server opens the session with the browser's own `Origin` header (www vs apex matters for CORS), falling back to `NEXT_PUBLIC_SITE_URL`.
+- **Resume.** XHR (fetch has no upload progress), 8 MiB chunks, exponential backoff up to 30 s, waits for `online`, and a status query (`bytes */N`) after any failure. After 10 consecutive failures it stalls with **Try Again**, which resumes from YouTube's offset rather than restarting. A lost final response is recovered from the status query's body. If CORS hides `Range`, it assumes the chunk landed and self-corrects on the next mismatch (covered by the checks). The session URI lives only in component memory.
+- **Limits.** 4 GB and 15 minutes (YouTube's own cap for channels without phone verification), both checked in the browser before uploading. Size and MIME are re-checked on the server.
+- **Click-to-load player.** Tiles show the `i.ytimg.com` thumbnail and a Play button. The `youtube-nocookie.com` iframe loads only when pressed, so opening a property page doesn't contact the player.
+- **Reorder** uses Move Up / Move Down buttons, not drag (PRD 29: works the same by finger, mouse and keyboard).
+- **Remove = unlink**, through `ConfirmButton`. The dialog says the video stays on the channel. Shown to the adder, property admins and site admins; RLS enforces it, and a refused delete (0 rows) surfaces as an error.
+- **Transcripts.** Readable by anyone who can see the video, with a paste box for members (`transcript_source = 'manual'`). The revision records only the length change, not the text.
+- **Guests** see the section only when the property has videos; they get no Add/Edit/Move/Remove.
+
+### Verification so far
+- `tsc`, `eslint` (whole repo) and `next build` pass.
+- All migrations, including this one, applied cleanly to a local Postgres 16 with Supabase auth/storage stubs. Negative suite **44/44**. Mutation checks: dropping the delete and active-only policies fails 8 cases, and dropping the column guards fails 12, so the suite catches regressions.
+- `evals/videos/youtube-check.mts` **82/82**.
+- Visual check of the section, tiles, processing state and sheet at desktop and iPhone width (throwaway preview route, not committed).
+
+### Not yet done (owner / post-merge)
+- **The first build step, the real test upload, couldn't be run from the build session**: there are no YouTube credentials outside Vercel Production. It becomes the first step after merge:
+  1. Check that `NEXT_PUBLIC_SITE_URL` is `https://www.mathiesonfamily.app` in Vercel Production. The callback URI and the state cookie both depend on it matching the host the admin starts from. Add the redirect URI to the OAuth client, set `YOUTUBE_OAUTH_CLIENT_ID` / `_SECRET` / `YOUTUBE_CHANNEL_ID` (Production only) and redeploy.
+  2. `/admin/youtube` → Connect the Channel → paste the token → redeploy.
+  3. Upload a short clip from a property page; open its link in a signed-out browser and confirm it's **unlisted, not private**, and plays.
+  4. That upload is also the **CORS check**. If the browser's PUT to the session URI is refused, fall back to the PRD's alternative (server mints a short-lived access token and the browser runs the whole resumable flow); it's a change confined to `startVideoUpload` and `resumable-upload.ts`. If the video comes back locked private, file the YouTube API audit form and use Paste a Link meanwhile.
+- **Apply the migration to prod** and run `supabase/tests/prd41-property-videos.sql` there.
+- The real walk from the verification recipe (Dad on cellular, kill the connection mid-upload, iPhone/Android/desktop playback). Transcript and summary steps belong to slice 2.
+- Set a Google Cloud budget/quota alert on the project (security table).
+
+### Follow-ups
+- Slice 2: caption fetch decision, Claude summary proposal, approve UI, "Steps" under the player, eval.
+- **Slice 2 must** replace the approval freeze in `property_videos_guard()`. Moving to `approved` requires `approved_by = auth.uid()`. Editing the summary, steps, tags or equipment of an approved row resets it to `proposed`. Agents (43 s1b) trust "approved", so it must never be forgeable.
+- If the CSP flips to enforcing (PRD 28), re-check the YouTube hosts above.
+

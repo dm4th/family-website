@@ -24,6 +24,7 @@ import { PropertyGallery } from "./property-gallery";
 import { SetHeroButton } from "./set-hero-button";
 import { WifiPanel } from "./wifi-panel";
 import { GuestAccessPanel, type GuestGrantRow } from "./guests/guest-access-panel";
+import { HowToVideosSection } from "./videos/how-to-videos-section";
 
 export const dynamic = "force-dynamic";
 
@@ -365,6 +366,16 @@ export default async function PropertyDetailPage({
           )}
         </aside>
       </div>
+
+      {/* How-To Videos (PRD 41): the "show, don't write" companion to Living
+          Here, so it sits right under the editorial chapters. */}
+      <HowToVideosSection
+        propertyId={property.id}
+        propertySlug={property.slug}
+        isGuest={isGuest}
+        canManage={canManage}
+        currentUserId={currentUserId}
+      />
 
       {/* Service directory — seventeen vendors don't belong in a sticky
           sidebar. Table-style and full width, visible to guests: someone with
