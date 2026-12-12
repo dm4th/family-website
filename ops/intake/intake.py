@@ -16,8 +16,8 @@ Any session can be a builder instead: claim a PR by adding `in-progress`, push t
 branch, mark it ready. The reporter emails follow the PR's state, not who did the work.
 
 Flags: --dry-run (no writes, no mail).  Machine-local, private state (never in the repo):
-~/.local/state/family-intake/{tickets.json,allowlist.txt}. AgentMail key: Keychain
-service "agentmail-api-key", account "claude-home".
+~/.local/state/family-intake/{tickets.json,allowlist.txt}. AgentMail key: ~/.config/agentmail/api-key
+(mode 600), falling back to Keychain service "agentmail-api-key", account "claude-home".
 """
 import datetime as dt, fcntl, json, os, re, subprocess, sys, urllib.parse, urllib.request
 
@@ -75,8 +75,17 @@ def gh_json(*args):
 
 
 # ---------- AgentMail ----------
+KEY_FILE = os.path.expanduser("~/.config/agentmail/api-key")
+
+
 def _key():
-    return run(["security", "find-generic-password", "-s", "agentmail-api-key", "-a", "claude-home", "-w"]).strip()
+    # File first (mode 600, see the Mac mini's ~/CLAUDE.md). The login Keychain hung on 2026-12-10
+    # and every lookup blocked for the full 600s timeout. Keychain is only a fallback, with a short timeout.
+    if os.path.exists(KEY_FILE):
+        with open(KEY_FILE) as f:
+            return f.read().strip()
+    return run(["security", "find-generic-password", "-s", "agentmail-api-key", "-a", "claude-home", "-w"],
+               timeout=15).strip()
 
 
 def am(method, path, body=None, query=None):
