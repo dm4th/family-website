@@ -29,3 +29,33 @@ export function signInSecurityResetEmail(ctx: {
     text: renderEmailText(content),
   };
 }
+
+/**
+ * To every OTHER active admin: someone's sign-in security was just reset
+ * (PRD 44). A reset is the one way round a member's authenticator app, so it
+ * is never seen by only one inbox. Names only, no link that signs anyone in.
+ */
+export function signInSecurityResetAdminNotice(ctx: {
+  /** Display name of the admin who did the reset. */
+  adminName: string;
+  /** Display name of the member whose sign-in security was reset. */
+  memberName: string;
+  /** Absolute URL of the Admin page. */
+  adminUrl: string;
+}): RenderedEmail {
+  const content = {
+    preview: `${ctx.adminName} reset sign-in security for ${ctx.memberName}`,
+    heading: "A member's sign-in security was reset",
+    paragraphs: [
+      `${ctx.adminName} reset the sign-in security for ${ctx.memberName}. Their passkeys, authenticator app and recovery codes were removed, and they were signed out on every device.`,
+      "This is normal when someone has lost a phone or computer. Every administrator is told each time it happens.",
+      `If you were not expecting this, speak to ${ctx.adminName} and ${ctx.memberName} directly.`,
+    ],
+    cta: { label: "Open Admin", url: ctx.adminUrl },
+  };
+  return {
+    subject: "A member's sign-in security was reset",
+    html: renderEmailHtml(content),
+    text: renderEmailText(content),
+  };
+}

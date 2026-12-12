@@ -104,8 +104,10 @@ Dan chose **option 1, plus the enrollment email**:
 
 - **A reset un-strongs tokens at once.** A reset deletes the account's sessions, but an access token already issued lives up to an hour. So resets are recorded in `security_events`, and the helper rejects any token issued before the latest reset. A lost device stops being strong the moment the admin clicks, not an hour later. The helper reads the caller's own event rows through the table's select policy, which is why it can stay security invoker.
 - **Recovery codes are ours, not Supabase's.** The Auth server has native recovery codes on `master`, but supabase-js 2.106.1 has no API for them and we can't tell whether the hosted project has them switched on. So: `strong_session_recovery_codes` holds SHA-256 hashes of 10 codes (`XXXXX-XXXXX`, 50 bits each), minted by `generate_recovery_codes()` (needs an `aal2` session) and shown once.
-- **What a recovery code does:** `redeem_recovery_code()` removes the owner's authenticator app and signs out their other sessions, so they can set up a new app. It does **not** make the session strong by itself, which keeps `is_strong_session()` a pure statement about the token. Five wrong codes in an hour lock redemption for that hour.
+- **What a recovery code does:** `redeem_recovery_code()` removes the owner's authenticator app and signs out their other sessions, so they can set up a new app. It also burns the **whole sheet**, not just the code used, so an old sheet can never strip the new app (review, 2026-12-12). It does **not** make the session strong by itself, which keeps `is_strong_session()` a pure statement about the token. Five wrong codes in an hour lock redemption for that hour.
 - **Admin reset is a definer RPC, not a service-role key** (same reasoning as PRD 26). `admin_reset_strong_signin(uuid)` deletes the member's `auth.mfa_factors`, `auth.webauthn_credentials`, recovery codes and sessions, and writes a `security_events` row. It only deletes, so it grants the admin nothing. The roster shows what each member has enrolled (counts, via `admin_strong_signin_status()`) and offers **Reset Sign-In** only where there is something to reset.
+- **A reset needs a second admin with a strong session** (review, 2026-12-12). The RPC refuses a caller whose own session isn't strong, and refuses `p_user_id = auth.uid()`. Without both, an admin's inbox alone was enough to take over that admin's strong status: sign in by email link, reset yourself, enroll a fresh app. Getting yourself back in is what recovery codes are for. The roster hides the button on your own row and asks a weak session to confirm (`ConfirmIdentity`) before offering it. **Consequence for the owner actions: at least two admins need an authenticator app**, or a lost phone plus lost recovery codes has no way back short of the Supabase dashboard.
+- **Reset notices go to the Auth email, and to every other admin.** The RPC returns the member's `auth.users.email` and the other active admins' (to the caller only, never stored in `security_events`). `profiles.email` is not used, because the member can edit it. Each admin gets their own message.
 - **`security_events` rather than `revisions`**, because the helper needs to query it by user and time, and `revisions` is a field-diff log.
 - **The idle re-prompt is a screen lock.** `StrongSessionIdleGuard` unmounts the vault content after 15 minutes without a tap, key or scroll (tracked in `sessionStorage`, so a reload doesn't dodge it) and shows "Confirm it's you". It protects an open tab. It is not an authorization rule, and consumers must not treat it as one.
 - **A passkey step-up is a full passkey sign-in**, so it replaces the session. If the passkey picked belongs to a different account (shared family computer), the browser is signed out and sent to `/login` rather than switched silently.
@@ -117,7 +119,7 @@ Dan chose **option 1, plus the enrollment email**:
 
 ```
 supabase/migrations/20261129000002_strong_session.sql   # helper, security_events, recovery codes, admin reset
-supabase/tests/prd44-strong-session.sql                 # 43-check negative suite
+supabase/tests/prd44-strong-session.sql                 # 48-check negative suite
 src/lib/supabase/client.ts                              # experimental passkey flag on the browser client
 src/lib/auth/strong-session.ts                          # client-safe: confirm helpers, error copy, idle bookkeeping
 src/lib/auth/strong-session-server.ts                   # isStrongSession() (asks the database)
@@ -153,7 +155,7 @@ create policy "trust_documents: strong session" on public.trust_documents
 ### Verification done before merge
 
 - `tsc`, `eslint` and `next build` pass.
-- The negative suite matches every `EXPECT` (43 checks), on a local Postgres 16 with stand-ins for the `auth` schema and **prod's default privileges** (`anon` granted EXECUTE on new public functions). The reviewer ran it independently on a prod-shaped scratch database. It is deliberately not run on prod, because it commits fixture accounts.
+- The negative suite matches every `EXPECT` (48 checks at the 2026-12-12 revision; 43 when the reviewer ran it at `8b70884`), on a local Postgres 16 with stand-ins for the `auth` schema and **prod's default privileges** (`anon` granted EXECUTE on new public functions). The reviewer ran it independently on a prod-shaped scratch database. It is deliberately not run on prod, because it commits fixture accounts.
 - **Rights on prod** (reviewer, read-only query, 2026-11-29): `auth.webauthn_credentials` exists, and `postgres` can select and delete on `auth.mfa_factors`, delete on `auth.sessions`, and delete on `auth.webauthn_credentials`. So the lookup and both reset functions have what they need.
 - The login page renders, and the passkey button fails cleanly with a plain-language message when the ceremony can't complete.
 
@@ -161,17 +163,20 @@ Two fixes came out of the reviewer's run: the migration was renamed to `20261129
 
 ### Verification on prod, after merge (plan changed by Dan, 2026-11-29)
 
-Dan dropped the `passkey-test` subdomain and the pre-merge device walk. Verifying on `www` after merge is safe for 44: the migration is additive and changes no policy, nothing consumes `is_strong_session()` yet, and if the passkey `amr` value turns out different the helper fails closed while an authenticator-app code still gives a strong session.
+Dan dropped the `passkey-test` subdomain and the pre-merge device walk. Verifying on `www` after merge is safe for 44: the migration is additive and changes no policy, and nothing consumes `is_strong_session()` yet.
+
+The two unobserved facts do **not** fail the same way. If the passkey `amr` value turns out different, the helper fails **closed**: a passkey just isn't strong, and an authenticator-app code still is. But the claim that Supabase refuses passkey and factor changes from an email-link session on an app-protected account fails **open**: if it's wrong, an inbox is enough to add a passkey that then counts as strong. So step 3 below is walked as an attack, not a formality.
 
 The reviewer applies the migration. Then Dan, on `https://www.mathiesonfamily.app`:
 
 1. Enroll the authenticator app, then add a passkey.
 2. Sign in with the passkey and record the decoded `aal` and `amr` here (the claims only, never the token). Expected: `aal1`, and an `amr` entry with method `passkey`.
-3. Sign in by email link only and confirm that adding a passkey and removing the app are both refused without a code.
+3. **Walk it as an attack.** On the account that now has an app: sign out everywhere, sign in fresh by email link only (no code, no passkey), and from that session try to add a passkey, remove the app, and enroll a second app. Expected: every one is refused until a code is entered. If any succeeds, 44 is not safe to consume and the helper needs a fix first (for example, counting a passkey only if it was registered from an `aal2` session).
+4. As an admin on an email-link session, confirm Reset Sign-In asks you to confirm first, and that your own row has no reset button.
 
 **Recorded result:** _not yet walked._
 
-If `amr` is not `passkey`, a follow-up PR fixes the helper **before 40 s4 or 42 s1 start**. Both lines in the build sequence now need "44's prod walk recorded".
+If `amr` is not `passkey`, or step 3 lets anything through, a follow-up PR fixes the helper **before 40 s4 or 42 s1 start**. Both lines in the build sequence now need "44's prod walk recorded".
 
 Also worth a pass when convenient, none of it blocking: recovery-code use, admin reset end to end (including the email), and passkey sign-in on iPhone Safari, Android Chrome, desktop Chrome and desktop Safari.
 
@@ -179,3 +184,4 @@ Also worth a pass when convenient, none of it blocking: recovery-code use, admin
 
 - Supabase's native recovery codes look close (`auth.mfa_recovery_code_sets` and `auth.mfa_recovery_codes` already exist on prod). When supabase-js exposes them, consider moving to them and dropping `strong_session_recovery_codes`.
 - Using a recovery code doesn't email the member yet (an admin reset does). Worth adding if recovery codes see real use.
+- Known limits, accepted for now (review, 2026-12-12): the idle guard is a screen lock in the browser, not a server rule, so consumers that need a hard time limit must check `iat` in their own policy; the reset check compares whole seconds, so a token issued in the same second as a reset is treated as issued before it (fails closed); and the recovery-code rate limit counts then inserts without a lock, so two simultaneous wrong guesses can both land as the fifth.

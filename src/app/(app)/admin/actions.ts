@@ -6,7 +6,10 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/email/resend";
 import { invitationEmail } from "@/lib/email/invitation-email";
-import { signInSecurityResetEmail } from "@/lib/email/security-email";
+import {
+  signInSecurityResetAdminNotice,
+  signInSecurityResetEmail,
+} from "@/lib/email/security-email";
 import type { InviteRelation } from "@/lib/db/schema";
 
 type AdminCheckedClient = Awaited<ReturnType<typeof createClient>>;
@@ -172,32 +175,69 @@ export async function setMemberActivation(
  */
 export async function resetStrongSignIn(profileId: string) {
   const { supabase, userId } = await requireAdmin();
-  const { error } = await supabase.rpc("admin_reset_strong_signin", {
+  // The RPC is the gate (PRD 44): it refuses a reset of your own account and
+  // a reset from a session that is not strong, whatever the roster showed.
+  if (profileId === userId) {
+    throw new Error(
+      "You can't reset your own sign-in security. Use a recovery code, or ask another administrator.",
+    );
+  }
+  const { data, error } = await supabase.rpc("admin_reset_strong_signin", {
     p_user_id: profileId,
   });
   if (error) {
     console.error("admin_reset_strong_signin failed", error);
+    if (error.code === "42501") {
+      throw new Error("Confirm it's you first, then try the reset again.");
+    }
     throw new Error("The reset didn't go through. Please try again.");
   }
 
-  // Always tell the member (PRD 44, decided on PR #69): a reset they didn't
-  // ask for must never pass silently. Best-effort like every other email, so
-  // a mail hiccup can't undo or block the reset that already happened.
+  // Always tell the member, and every other admin (PRD 44, decided on PR
+  // #69): a reset nobody asked for must never pass silently, and a reset is
+  // never seen by one inbox alone. The addresses come back from the RPC and
+  // are the Auth sign-in addresses, not profiles.email, which the member can
+  // edit. Best-effort like every other email, so a mail hiccup can't undo or
+  // block the reset that already happened.
+  const notify = (data ?? {}) as {
+    member_email?: string | null;
+    admin_emails?: string[] | null;
+  };
   const { data: people } = await supabase
     .from("profiles")
-    .select("id, email, full_name")
+    .select("id, full_name")
     .in("id", [profileId, userId]);
-  const member = people?.find((p) => p.id === profileId);
-  const admin = people?.find((p) => p.id === userId);
-  if (member?.email) {
-    const origin = getOrigin(await headers());
+  const adminName =
+    people?.find((p) => p.id === userId)?.full_name?.trim() ||
+    "A family administrator";
+  const memberName =
+    people?.find((p) => p.id === profileId)?.full_name?.trim() ||
+    "a family member";
+  const origin = getOrigin(await headers());
+
+  if (notify.member_email) {
     const email = signInSecurityResetEmail({
-      adminName: admin?.full_name?.trim() || "A family administrator",
+      adminName,
       securityUrl: `${origin}/account/security`,
     });
-    const result = await sendEmail({ to: [member.email], ...email });
+    const result = await sendEmail({ to: [notify.member_email], ...email });
     if (!result.ok && !result.skipped) {
       console.error("sign-in reset email failed", result.error);
+    }
+  }
+  const otherAdmins = notify.admin_emails ?? [];
+  if (otherAdmins.length > 0) {
+    const notice = signInSecurityResetAdminNotice({
+      adminName,
+      memberName,
+      adminUrl: `${origin}/admin`,
+    });
+    // One message each, so no administrator's address is shown to another.
+    for (const to of otherAdmins) {
+      const result = await sendEmail({ to: [to], ...notice });
+      if (!result.ok && !result.skipped) {
+        console.error("sign-in reset admin notice failed", result.error);
+      }
     }
   }
 

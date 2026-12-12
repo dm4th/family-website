@@ -302,8 +302,9 @@ $$;
 revoke all on function public.recovery_codes_remaining() from public, anon;
 grant execute on function public.recovery_codes_remaining() to authenticated;
 
--- Redeem one code. On a match: burn it, remove the caller's authenticator-app
--- factors, sign out their OTHER sessions, record the event, return true.
+-- Redeem one code. On a match: remove the caller's authenticator-app factors
+-- and ALL of their recovery codes (the whole sheet, not just this one), sign
+-- out their OTHER sessions, record the event, return true.
 -- On a miss: record the failure and return false (returning rather than
 -- raising, so the failure row commits). Five misses in an hour locks
 -- redemption for the rest of that hour.
@@ -363,6 +364,11 @@ begin
   delete from auth.mfa_factors where user_id = v_uid;
   get diagnostics v_factors = row_count;
 
+  -- The rest of the old sheet dies with the app it backed. Otherwise, if
+  -- minting new codes failed during re-enrollment, anyone holding the old
+  -- sheet plus the inbox could strip the NEW app later.
+  delete from public.strong_session_recovery_codes where user_id = v_uid;
+
   begin
     v_session := nullif((select auth.jwt()) ->> 'session_id', '')::uuid;
   exception when others then
@@ -392,9 +398,24 @@ grant execute on function public.redeem_recovery_code(text) to authenticated;
 --    is_strong_session above). The member signs in again by email link and
 --    enrolls afresh.
 --
+--    WHO may reset (enforced here, so the browser cannot go around it):
+--      * an active site admin,
+--      * whose OWN session is strong, and
+--      * never on their own account.
+--    Without the last two, an admin's inbox would be enough to take over the
+--    admin's strong status: sign in by email link, reset yourself, then
+--    enroll a fresh authenticator app on the now app-less account. Getting
+--    yourself back in is what recovery codes are for; failing that, a SECOND
+--    admin with a strong session does the reset.
+--
 --    It only deletes. Nothing here lets the admin read a vault or act as the
---    member: an admin still needs their OWN strong session and their OWN
---    grants in each consumer's policy.
+--    member: an admin still needs their OWN grants in each consumer's policy.
+--
+--    The return value carries who to notify, read from auth.users (the
+--    address Auth actually signs in, which the member cannot edit, unlike
+--    profiles.email): the member, and every OTHER active admin, so a reset of
+--    an admin account is never seen only by that admin's inbox. Addresses are
+--    returned to the caller only. They are NOT written to security_events.
 --
 --    Passkeys live in auth.webauthn_credentials. That table is reached through
 --    dynamic SQL guarded by to_regclass so this migration applies cleanly on a
@@ -411,9 +432,18 @@ declare
   v_factors integer := 0;
   v_passkeys integer := 0;
   v_detail jsonb;
+  v_member_email text;
+  v_admin_emails text[];
 begin
   if v_actor is null or not public.is_active() or not public.is_admin() then
     raise exception 'Admin only' using errcode = '42501';
+  end if;
+  if p_user_id = v_actor then
+    raise exception 'You cannot reset your own sign-in security. Use a recovery code, or ask another administrator.'
+      using errcode = '42501';
+  end if;
+  if not public.is_strong_session() then
+    raise exception 'Confirm it''s you first' using errcode = '42501';
   end if;
   if not exists (select 1 from public.profiles where id = p_user_id) then
     raise exception 'No such member' using errcode = 'P0002';
@@ -438,7 +468,22 @@ begin
   insert into public.security_events (user_id, actor_id, event, detail)
   values (p_user_id, v_actor, 'admin_reset', v_detail);
 
-  return v_detail;
+  select u.email::text into v_member_email
+    from auth.users u where u.id = p_user_id;
+
+  select coalesce(array_agg(u.email::text order by u.email), '{}')
+    into v_admin_emails
+    from public.profiles p
+    join auth.users u on u.id = p.id
+   where p.role = 'admin'
+     and p.deactivated_at is null
+     and p.id not in (v_actor, p_user_id)
+     and u.email is not null;
+
+  return v_detail || jsonb_build_object(
+    'member_email', v_member_email,
+    'admin_emails', to_jsonb(v_admin_emails)
+  );
 end;
 $$;
 

@@ -11,8 +11,11 @@
 --   * a reset (admin or recovery code) un-strongs every token issued before it
 --   * recovery codes: only an aal2 session can mint them, they are one-time,
 --     owner-only and rate limited, and the tables are unreachable directly
---   * admin reset is admin-only, only deletes, and leaves the admin's own
---     session exactly as strong as it was
+--   * admin reset is admin-only, needs the ADMIN'S OWN session to be strong,
+--     can never target the admin's own account (so an admin's inbox alone
+--     cannot take over that admin's strong status), only deletes, returns the
+--     Auth email addresses to notify, and leaves the admin's own session
+--     exactly as strong as it was
 --
 -- Same idiom as prd27/prd36: assume a JWT via set_config exactly as PostgREST
 -- does. Unlike those, several steps must persist (codes, resets), so the suite
@@ -28,6 +31,7 @@
 \set B   '''bbbbbbbb-0000-0000-0000-000000000044'''
 \set ADM '''cccccccc-0000-0000-0000-000000000044'''
 \set D   '''dddddddd-0000-0000-0000-000000000044'''
+\set ADM2 '''eeeeeeee-0000-0000-0000-000000000044'''
 \set SA  '''5e551044-0000-0000-0000-00000000000a'''
 
 -- ---------------------------------------------------------------- fixtures
@@ -35,11 +39,12 @@ begin;
 set local session_replication_role = replica;  -- skip triggers for fixtures
 insert into auth.users (id, email) values
   (:A, 'a44@test.local'), (:B, 'b44@test.local'),
-  (:ADM, 'adm44@test.local'), (:D, 'd44@test.local')
+  (:ADM, 'adm44@test.local'), (:D, 'd44@test.local'), (:ADM2, 'adm2-44@test.local')
 on conflict (id) do nothing;
 insert into public.profiles (id, email, full_name, role, deactivated_at) values
   (:A, 'a44@test.local', 'Member A', 'member', null),
-  (:B, 'b44@test.local', 'Member B', 'member', null),
+  (:B, 'edited-by-member@test.local', 'Member B', 'member', null),
+  (:ADM2, 'adm2-44@test.local', 'Admin Two', 'admin', null),
   (:ADM, 'adm44@test.local', 'Admin', 'admin', null),
   (:D, 'd44@test.local', 'Deactivated', 'member', now())
 on conflict (id) do nothing;
@@ -65,6 +70,9 @@ select extract(epoch from now())::bigint - 600 as iat_past,
 \set b_passkey_new '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":3}]}'
 \set b_totp      '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
 \set adm_passkey '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"passkey","timestamp":1}]}'
+\set adm_email   '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"otp","timestamp":1}]}'
+\set adm_totp    '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
+\set adm2_totp   '{"sub":"eeeeeeee-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
 \set d_totp      '{"sub":"dddddddd-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
 
 -- ------------------------------------------------------- the predicate
@@ -196,7 +204,7 @@ select count(*) from public.security_events where user_id = :A; rollback;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'email_link', true) \g /dev/null
 select public.redeem_recovery_code(lower(replace(:'code1', '-', ''))); commit;
 
-\echo '=== T22 after redeeming: factors gone, only the current session kept, 9 codes left: EXPECT 0|1|9'
+\echo '=== T22 after redeeming: factors gone, only the current session kept, the whole code sheet burned: EXPECT 0|1|0'
 select (select count(*) from auth.mfa_factors where user_id = :A),
        (select count(*) from auth.sessions where user_id = :A),
        (select count(*) from public.strong_session_recovery_codes where user_id = :A and used_at is null);
@@ -252,6 +260,22 @@ select * from public.admin_strong_signin_status(); rollback;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'b_passkey_new', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
+\echo '=== T28b an admin on an EMAIL-LINK session cannot reset a member: EXPECT ERROR 42501'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'adm_email', true) \g /dev/null
+select public.admin_reset_strong_signin(:B); rollback;
+
+\echo '=== T28c the inbox attack: an email-link admin cannot reset THEMSELVES: EXPECT ERROR 42501'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'adm_email', true) \g /dev/null
+select public.admin_reset_strong_signin(:ADM); rollback;
+
+\echo '=== T28d even a strong (aal2) admin cannot reset themselves: EXPECT ERROR 42501'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'adm_totp', true) \g /dev/null
+select public.admin_reset_strong_signin(:ADM); rollback;
+
+\echo '=== T28e after those refusals the admin and B still have their apps: EXPECT 1|1'
+select (select count(*) from auth.mfa_factors where user_id = :ADM),
+       (select count(*) from auth.mfa_factors where user_id = :B);
+
 \echo '=== T29 B is strong before the reset: EXPECT t'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'b_totp', true) \g /dev/null
 select public.is_strong_session(); rollback;
@@ -260,9 +284,15 @@ select public.is_strong_session(); rollback;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'adm_passkey', true) \g /dev/null
 select has_authenticator from public.admin_strong_signin_status() where user_id = :B; rollback;
 
-\echo '=== T31 admin resets B: EXPECT factors_removed 1'
-begin; set local role authenticated; select set_config('request.jwt.claims', :'adm_passkey', true) \g /dev/null
-select public.admin_reset_strong_signin(:B) ->> 'factors_removed'; commit;
+\echo '=== T31 a strong (aal2) admin resets another member: EXPECT 1|b44@test.local|["adm2-44@test.local"]'
+\echo '    (the member address is the AUTH email, not the edited profile one; the other admin is copied, the actor is not)'
+begin; set local role authenticated; select set_config('request.jwt.claims', :'adm_totp', true) \g /dev/null
+select r ->> 'factors_removed', r ->> 'member_email', r -> 'admin_emails'
+  from public.admin_reset_strong_signin(:B) as r; commit;
+
+\echo '=== T31a no email address was written to the audit row: EXPECT 0'
+select count(*) from public.security_events
+ where user_id = :B and event = 'admin_reset' and detail::text like '%@%';
 
 \echo '=== T32 B has no factors and no sessions left: EXPECT 0|0'
 select (select count(*) from auth.mfa_factors where user_id = :B),
@@ -289,11 +319,11 @@ select public.admin_reset_strong_signin('99999999-0000-0000-0000-000000000044');
 -- ---------------------------------------------------------------- cleanup
 begin;
 set local session_replication_role = replica;
-delete from public.security_events where user_id in (:A, :B, :ADM, :D);
-delete from public.strong_session_recovery_codes where user_id in (:A, :B, :ADM, :D);
-delete from auth.mfa_factors where user_id in (:A, :B, :ADM, :D);
-delete from auth.sessions where user_id in (:A, :B, :ADM, :D);
-delete from public.profiles where id in (:A, :B, :ADM, :D);
-delete from auth.users where id in (:A, :B, :ADM, :D);
+delete from public.security_events where user_id in (:A, :B, :ADM, :D, :ADM2);
+delete from public.strong_session_recovery_codes where user_id in (:A, :B, :ADM, :D, :ADM2);
+delete from auth.mfa_factors where user_id in (:A, :B, :ADM, :D, :ADM2);
+delete from auth.sessions where user_id in (:A, :B, :ADM, :D, :ADM2);
+delete from public.profiles where id in (:A, :B, :ADM, :D, :ADM2);
+delete from auth.users where id in (:A, :B, :ADM, :D, :ADM2);
 commit;
 \echo '=== done'

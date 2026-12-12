@@ -52,6 +52,15 @@ export default async function AdminPage() {
       passkey_count: number;
     }[]).map((r) => [r.user_id, r]),
   );
+  // A reset needs the ADMIN'S OWN session to be strong (enforced in the RPC).
+  // Knowing where this session stands lets the roster ask for a confirmation
+  // up front instead of failing after the click.
+  const [{ data: actorStrong }, { data: actorHasApp }] = await Promise.all([
+    supabase.rpc("is_strong_session"),
+    supabase.rpc("has_verified_authenticator"),
+  ]);
+  const resetAccess: "ready" | "confirm" | "setup" =
+    actorStrong === true ? "ready" : actorHasApp === true ? "confirm" : "setup";
   const memberRows = (members ?? []).map((m) => ({
     ...m,
     in_tree: inTree.has(m.id as string),
@@ -111,6 +120,7 @@ export default async function AdminPage() {
               passkey_count: m.passkey_count,
             }))}
             currentUserId={user.id}
+            resetAccess={resetAccess}
           />
         </Section>
       </BriefingPanel>

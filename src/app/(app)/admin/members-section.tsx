@@ -1,10 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmIdentity } from "@/components/auth/confirm-identity";
 import { ConfirmButton } from "@/components/confirm-button";
 import { FormStatus } from "@/components/form-status";
 import { generationShort } from "@/lib/generations";
@@ -58,12 +60,21 @@ function onboardingGap(row: MemberRow): string | null {
   return null;
 }
 
+/**
+ * Where the signed-in admin's own session stands for a sign-in reset (PRD 44):
+ * strong and ready, has an authenticator app but needs to confirm, or has no
+ * app yet. The database enforces it; this only shapes the prompt.
+ */
+export type ResetAccess = "ready" | "confirm" | "setup";
+
 export function MembersSection({
   members,
   currentUserId,
+  resetAccess,
 }: {
   members: MemberRow[];
   currentUserId: string;
+  resetAccess: ResetAccess;
 }) {
   if (members.length === 0) {
     return (
@@ -76,7 +87,12 @@ export function MembersSection({
     <ul className="flex flex-col divide-y divide-border border-y border-border">
       {members.map((m) => (
         <li key={m.id} className="py-4">
-          <MemberRowEditor row={m} isSelf={m.id === currentUserId} />
+          <MemberRowEditor
+            row={m}
+            isSelf={m.id === currentUserId}
+            currentUserId={currentUserId}
+            resetAccess={resetAccess}
+          />
         </li>
       ))}
     </ul>
@@ -86,11 +102,16 @@ export function MembersSection({
 function MemberRowEditor({
   row,
   isSelf,
+  currentUserId,
+  resetAccess,
 }: {
   row: MemberRow;
   isSelf: boolean;
+  currentUserId: string;
+  resetAccess: ResetAccess;
 }) {
   const router = useRouter();
+  const [showStepUp, setShowStepUp] = useState(false);
   const roleAction = changeMemberRole.bind(null, row.id);
   const [state, formAction, isPending] = useActionState(roleAction, initial);
   const name = row.full_name ?? row.email;
@@ -150,12 +171,14 @@ function MemberRowEditor({
         </Button>
       </form>
 
-      {strongSummary && (
+      {/* Never on your own row: getting yourself back in is what recovery
+          codes are for, and the RPC refuses a self-reset outright. */}
+      {strongSummary && !isSelf && resetAccess === "ready" && (
         <ConfirmButton
           triggerVariant="ghost"
           triggerSize="sm"
           title="Reset sign-in security?"
-          description={`Use this when ${name} has lost a phone or computer. It removes their passkeys, authenticator app and recovery codes, and signs them out everywhere. They sign back in with an email link and set these up again. It does not give you access to anything of theirs.`}
+          description={`Use this when ${name} has lost a phone or computer. It removes their passkeys, authenticator app and recovery codes, and signs them out everywhere. They sign back in with an email link and set these up again. ${name} and the other administrators are told by email. It does not give you access to anything of theirs.`}
           confirmLabel="Reset"
           pendingLabel="Resetting…"
           destructive
@@ -168,6 +191,17 @@ function MemberRowEditor({
         >
           Reset Sign-In
         </ConfirmButton>
+      )}
+      {strongSummary && !isSelf && resetAccess !== "ready" && (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-expanded={showStepUp}
+          onClick={() => setShowStepUp((v) => !v)}
+        >
+          Reset Sign-In
+        </Button>
       )}
 
       <ConfirmButton
@@ -201,6 +235,33 @@ function MemberRowEditor({
       <FormStatus tone="error" className="basis-full text-xs">
         {state.status === "error" ? state.message : null}
       </FormStatus>
+
+      {showStepUp && !isSelf && resetAccess === "confirm" && (
+        <div className="basis-full border-t border-border pt-4">
+          <p className="mb-3 text-sm text-foreground-subtle">
+            Resetting a member&apos;s sign-in security needs a fresh check that
+            it&apos;s really you. Confirm below, then choose Reset Sign-In
+            again.
+          </p>
+          <ConfirmIdentity
+            userId={currentUserId}
+            onConfirmed={() => setShowStepUp(false)}
+          />
+        </div>
+      )}
+      {showStepUp && !isSelf && resetAccess === "setup" && (
+        <p className="basis-full border-t border-border pt-4 text-sm text-foreground-subtle">
+          Only an administrator with their own authenticator app can reset a
+          member&apos;s sign-in security.{" "}
+          <Link
+            href="/account/security"
+            className="text-foreground underline underline-offset-4"
+          >
+            Set up yours
+          </Link>{" "}
+          first, or ask another administrator.
+        </p>
+      )}
     </div>
   );
 }
