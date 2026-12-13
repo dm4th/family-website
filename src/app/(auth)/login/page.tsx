@@ -1,4 +1,10 @@
 import { BriefingPanel, Eyebrow } from "@/components/shell";
+import { cookies } from "next/headers";
+
+import {
+  CONSENT_RETURN_COOKIE,
+  consentReturnPath,
+} from "@/lib/auth/consent-return";
 import { LoginForm } from "./login-form";
 
 type SearchParams = Promise<{ error?: string; email?: string }>;
@@ -8,7 +14,15 @@ export default async function LoginPage({
 }: {
   searchParams: SearchParams;
 }) {
-  const { error, email } = await searchParams;
+  const [{ error, email }, cookieStore] = await Promise.all([
+    searchParams,
+    cookies(),
+  ]);
+  // On the way to an agent's consent page (PRD 43)? A passkey sign-in goes
+  // straight back there. The email-link and Google paths do the same in
+  // /auth/callback.
+  const afterSignIn =
+    consentReturnPath(cookieStore.get(CONSENT_RETURN_COOKIE)?.value) ?? "/";
 
   // Invitation emails link here with ?email= so the one address that works is
   // already typed (PRD 39). It prefills, never locks: people forward email, and
@@ -31,7 +45,11 @@ export default async function LoginPage({
             : "Sign in with the email address that received your invitation."}
         </p>
       </header>
-      <LoginForm initialError={error} defaultEmail={invitedEmail} />
+      <LoginForm
+        initialError={error}
+        defaultEmail={invitedEmail}
+        afterSignIn={afterSignIn}
+      />
     </BriefingPanel>
   );
 }

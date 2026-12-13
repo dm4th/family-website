@@ -53,3 +53,6 @@ next-env.d.ts
 # python
 __pycache__/
 *.pyc
+
+# Throwaway test key written by evals/agent-connector/mock-supabase.mjs
+evals/agent-connector/keys.json
