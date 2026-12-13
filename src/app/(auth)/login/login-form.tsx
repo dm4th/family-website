@@ -1,10 +1,12 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FormStatus } from "@/components/form-status";
+import { createClient } from "@/lib/supabase/client";
+import { strongSignInErrorMessage } from "@/lib/auth/strong-session";
 import {
   sendMagicLink,
   signInWithGoogle,
@@ -25,6 +27,26 @@ export function LoginForm({
     sendMagicLink,
     initialState,
   );
+
+  // Passkey sign-in (PRD 44) runs entirely in the browser: the WebAuthn
+  // ceremony needs the device, and the browser client writes the session
+  // cookies itself. The middleware then applies the same deactivation and
+  // guest gates as any other sign-in on the next request.
+  const [passkeyPending, startPasskey] = useTransition();
+  const [passkeyError, setPasskeyError] = useState<string | null>(null);
+
+  function signInWithPasskey() {
+    setPasskeyError(null);
+    startPasskey(async () => {
+      const supabase = createClient();
+      const { data, error } = await supabase.auth.signInWithPasskey();
+      if (error || !data?.session) {
+        setPasskeyError(strongSignInErrorMessage(error));
+        return;
+      }
+      window.location.assign("/");
+    });
+  }
 
   if (state.status === "sent") {
     return (
@@ -93,6 +115,30 @@ export function LoginForm({
               : null}
         </FormStatus>
       </form>
+
+      {/* Passkey sign-in (PRD 44). Offered to everyone who has been here
+          before; left off the invitation arrival, where the person cannot
+          have one yet and a third choice would only slow them down. The email
+          link stays the primary action because it works for everybody. */}
+      {!defaultEmail && (
+        <div className="space-y-2 border-t border-border pt-5">
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            className="w-full"
+            onClick={signInWithPasskey}
+            disabled={passkeyPending}
+          >
+            {passkeyPending ? "Waiting…" : "Sign In with a Passkey"}
+          </Button>
+          <p className="text-xs leading-relaxed text-foreground-subtle">
+            Face ID, fingerprint or your screen lock, if you have set one up
+            under Sign-In Security.
+          </p>
+          <FormStatus tone="error">{passkeyError}</FormStatus>
+        </div>
+      )}
     </div>
   );
 }
