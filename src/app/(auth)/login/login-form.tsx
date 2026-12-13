@@ -18,10 +18,13 @@ const initialState: LoginState = { status: "idle" };
 export function LoginForm({
   initialError,
   defaultEmail = "",
+  afterSignIn = "/",
 }: {
   initialError?: string;
   /** Prefilled from an invitation link's ?email= (PRD 39). Editable. */
   defaultEmail?: string;
+  /** Where a passkey sign-in lands: home, or an agent's consent page (PRD 43). */
+  afterSignIn?: string;
 }) {
   const [state, formAction, isPending] = useActionState(
     sendMagicLink,
@@ -44,7 +47,7 @@ export function LoginForm({
         setPasskeyError(strongSignInErrorMessage(error));
         return;
       }
-      window.location.assign("/");
+      window.location.assign(afterSignIn);
     });
   }
 
