@@ -71,7 +71,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen | ✅ (PR #69); prod walk recorded 2026-12-13 |
 | 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ⬜ |
 | 2 | **40 s4**: strong session on every trust-vault read | 44 merged **and 44's prod walk recorded**; **Dad + Dan enroll an authenticator app before the migration** | ⬜ |
-| 2 | **42 s1**: encrypted personal finance vault | 44 merged **and 44's prod walk recorded**; `FINANCE_KEK` in Vercel Production | ⬜ |
+| 2 | **42 s1**: encrypted personal finance vault | 44 merged **and 44's prod walk recorded**; `FINANCE_KEK` in Vercel Production | 🔨 (claiming) |
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ⬜ |
 | 2 | **41 s2**: transcripts + approved summaries | 41 s1 | ⬜ |
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
