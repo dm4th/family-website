@@ -1,7 +1,7 @@
 # 44 — Strong Sign-In (Passkeys + Authenticator App)
 
 **Phase**: 3 (foundation) · **Depends on**: nothing to build. **Owner actions before build:** enable passkeys in the Supabase dashboard and choose the **RP ID** (`mathiesonfamily.app`; it can't be changed later without breaking every enrolled passkey). Confirm TOTP MFA is enabled.
-**Status**: ✅ **shipped (PR #69, 2026-11-29).** The passkey walk on `www` happens after merge and is still to be recorded below; 40 s4 and 42 s1 wait for it. Signed off by Dan (PR #63 merged 2026-11-28).
+**Status**: ✅ **shipped (PR #69, merged 2026-12-13); prod walk recorded 2026-12-13** (all checks passed, see Implementation → Verification on prod). Dad's enrollment and the admin-reset half of step 4 are still to do. Signed off by Dan (PR #63 merged 2026-11-28).
 **Used by**: [40](40-trust-document-vault.md) slice 4 (two-factor on the trust vault), [42](42-personal-finance-vault.md) (every finance policy), and [43](43-agent-connector.md) (finance and trust opt-ins at consent require a strong session).
 **Parallel-safe with**: 41 and 43 slice 1. It adds an account-security page, a SQL helper and sign-in UI. It changes **no existing policy**. Consumers apply the helper in their own slices.
 
@@ -174,7 +174,19 @@ The reviewer applies the migration. Then Dan, on `https://www.mathiesonfamily.ap
 3. **Walk it as an attack.** On the account that now has an app: sign out everywhere, sign in fresh by email link only (no code, no passkey), and from that session try to add a passkey, remove the app, and enroll a second app. Expected: every one is refused until a code is entered. If any succeeds, 44 is not safe to consume and the helper needs a fix first (for example, counting a passkey only if it was registered from an `aal2` session).
 4. As an admin on an email-link session, confirm Reset Sign-In asks you to confirm first, and that your own row has no reset button.
 
-**Recorded result:** _not yet walked._
+**Recorded result (Dan, `www`, 2026-12-13): passed.** Migration live (the admin roster reads `admin_strong_signin_status()`); Supabase's MFA enrolled/unenrolled notification emails are on (the "enrolled" email arrived).
+
+| Step | Result |
+|---|---|
+| 1. Enroll the app, then a passkey | ✅ Dan enrolled an authenticator app (recovery codes saved), then added a passkey. Security page reported a strong session. |
+| 2. Passkey sign-in claims | ✅ `aal`: `aal1`; `amr`: `[{"method":"passkey","timestamp":1797197995}]`. Matches the source reading, so `is_strong_session()` needs no change. |
+| 3. Attack from an email-link session (private window) | Session: `aal1`, `amr` method **`magiclink`** (not `otp`), `nextLevel` `aal2`. Called through supabase-js 2.106.1 in the console, because the Security page disables these buttons client-side and clicking them would only test the UI. |
+| 3a. Add a passkey | ✅ refused: 403 `insufficient_aal`, "AAL2 session is required to manage passkeys when MFA is enabled" |
+| 3b. Enroll a second app | ✅ refused: 403 `insufficient_aal`, "AAL2 required to enroll a new factor" |
+| 3c. Remove the app | ✅ refused: 422 `insufficient_aal`, "AAL2 required to unenroll verified factor" |
+| 4. Admin roster on an email-link session | ✅ own row shows "Sign-in: 1 passkey · Authenticator app" with **no** Reset Sign-In button; no other member had anything enrolled, so no reset buttons. **Pending:** once Dad enrolls, confirm Reset Sign-In on his row opens "Confirm it's you" from an email-link session. |
+
+The fail-open assumption (an email-link session can't add a passkey or change factors on an app-protected account) holds, so 44 is safe to consume. **Still to do:** Dad enrolls (Dan, next week), then the pending half of step 4.
 
 If `amr` is not `passkey`, or step 3 lets anything through, a follow-up PR fixes the helper **before 40 s4 or 42 s1 start**. Both lines in the build sequence now need "44's prod walk recorded".
 
