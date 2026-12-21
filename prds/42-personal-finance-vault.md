@@ -1,7 +1,7 @@
 # 42 — Personal Finance Vault ("My Finances")
 
 **Phase**: 3 (Advisory) · **Depends on**: [44 — Strong Sign-In](44-strong-sign-in.md) (must ship first); [40](40-trust-document-vault.md) (reuses its storage, audit and grant patterns); slice 3 reuses [40](40-trust-document-vault.md) slice 5's import-proposal module. **Owner action before slice 1:** add `FINANCE_KEK` to Vercel **Production only**.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order ("overall this looks good").
+**Status**: 🟡 **slice 1 built (PR #75); slices 2 and 3 not started.** Signed off by Dan (PR #63 merged 2026-11-28). The migration is **not yet applied to prod**. See Implementation.
 
 **Build order (from the review):** [40](40-trust-document-vault.md) is **already built**: all three slices are live, and only human-paced steps remain (the handwriting eval corpus, Dad's first Dropbox drag). [08](08-financial-dashboard.md) is still **blocked on its scoping conversation** with Dad (what trust data belongs in-app). This PRD doesn't depend on 08, so the recommended order is **42 → 08**. Run 08's scoping conversation alongside 42, because Dad's balance sheet and the trust dashboard may want to link.
 **Parallel-safe with**: most PRDs. It adds new tables, a new bucket and a new `/advisory/my-finances` route, and touches nothing existing except nav. It does **not** change PRD 40's trust tables.
@@ -179,3 +179,69 @@ Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparat
 - ~~Privacy bar vs. the operator~~: decided 2026-11-28, server-held envelope encryption in slice 1. Tell Dad plainly that database access alone no longer reveals anything, and that a fully compromised production deployment still could.
 - **Succession**: what should happen to an owner's estate-plan section when they pass away or are deactivated? Dad and the lawyer decide, then a small follow-up slice.
 - **Overlap with PRD 08**: if Dad's balance sheet includes his trust interest, the two may later want a link. Not before both exist.
+
+---
+
+## Implementation: slice 1 (2026-12-21, PR #75)
+
+### Key files
+
+| What | Where |
+|---|---|
+| Tables, RLS, audit triggers, bucket | `supabase/migrations/20261221000001_personal_finance_vault.sql` |
+| Negative suite (one rolled-back transaction) | `supabase/tests/prd42-finance-vault.sql` |
+| Master key, wrapping, names, share seals | `src/lib/personal-finance/keys.ts` (server) |
+| File encryption | `src/lib/personal-finance/file-crypto.ts` (browser) |
+| The gate and reads | `src/lib/personal-finance/vault.ts` |
+| Page, actions, share panel | `src/app/(app)/advisory/my-finances/` |
+| CSP | `src/lib/security/finance-csp.ts`, `src/proxy.ts`, `src/components/finance-document-boundary.tsx` |
+| Shared drop zone (extracted from PRD 40) | `src/components/document-drop-zone.tsx` |
+| Emails | `src/lib/email/finance-email.ts` |
+| Rotation | `scripts/rotate-finance-kek.ts`, [docs/finance-key-rotation.md](../docs/finance-key-rotation.md) |
+| Crypto checks | `evals/finance-crypto/run.ts` |
+
+### Decisions made during the build
+
+- **Five sections, not four.** The data model lists `other` too, so the page has it.
+- **The database writes the audit log.** Triggers and definer functions log uploads, removals and share changes in the same transaction, so the REST API can't skip them. An open is logged by the server before it hands over the key, and an open that can't be logged doesn't happen.
+- **Wrapped keys are bound to their row** (id, owner, section). Someone who kept a wrapped key from an ended share can't paste it into their own row and have the server unwrap it.
+- **Shares carry a seal** (an HMAC from the master key). A share row written straight into the database opens nothing.
+- **A new browser is announced before anything is shown.** The first open from a browser registers it, logs it and sends the email. An email that fails to send is logged and doesn't block the page.
+- **A share recipient's new browser also emails the owner.** To do that, the database gives the recipient's session the owner's sign-in address. Only people the owner shared with can get it.
+- **Emails go to the Auth sign-in address,** because members can edit `profiles.email`.
+- **Files are limited to 45MB,** because the bucket limit is 50MB.
+- **Replacing keeps the earlier version,** visible to the owner only.
+- **Guests can be shared with but have no vault of their own.**
+- **The log names a removed document only by section.** Its name was encrypted with a key that is gone.
+- **The CSP is enforced, with a nonce,** and applies only to My Finances. A browser keeps the policy of the page it loaded, so links in and out of the page do a full page load. Google profile photos fall back to initials there.
+- **Reading the nonce makes the root layout dynamic,** so `/_not-found`, `/deactivated` and `/no-invite` are no longer prerendered.
+- **Unfinished uploads** are cleared at the owner's next upload once they are a day old.
+
+### What this doesn't protect against
+
+- A compromised production deployment can decrypt (as decided above).
+- Someone with **write** access to the database could change the sign-in tables and pose as an owner. Read-only access, a dump or a backup shows ciphertext, plus sections, file types, sizes, dates and who shares with whom.
+- A decrypted PDF or photo opens in its own tab, and the 15-minute idle lock doesn't close it.
+- A link already handed out works for up to five minutes after a share ends.
+- Deleting a whole account leaves its encrypted files in the bucket with their keys destroyed.
+
+### Verified before merge (local Supabase, all repo migrations, `next start`)
+
+- Negative suite: 86 checks, 0 failed.
+- Crypto checks: 38 passed.
+- Browser walk in Chromium: locked screen, authenticator-app step-up, upload, open, replace, remove, share, revoke, grantee, guest, admin, forged share, stolen wrapped key, weak session on an open page, blocked cross-origin fetch.
+- Rotation: a wrong old key changed nothing; the dry run changed nothing; after applying, names, files and shares opened with only the new key; forged rows were reported and skipped.
+
+### Not verified yet (Dan)
+
+1. **Claude Security plugin scan.** This slice requires it, and the build session didn't have the plugin.
+2. Apply the migration to prod, then run the negative suite there.
+3. Save a copy of `FINANCE_KEK` in a password manager, and confirm it is base64 or hex for 32 bytes. Opening the page on prod confirms the format.
+4. Walk it on `www` with a **non-sensitive** document: a passkey unlock, iPhone Safari (open a PDF, a photo and a spreadsheet), and the new-browser and share emails arriving. Passkeys and Safari couldn't be tested in the build session.
+5. Turn on Dependabot alerts.
+6. Dad sets up his authenticator app before his first upload.
+
+### Follow-ups
+
+- **Weekly digest** of reads by other people (Security hardening → Notifications). It isn't in slice 1's list and needs a scheduled job, so it has no slice yet.
+- The first-agent-read email belongs to 43 slice 4.

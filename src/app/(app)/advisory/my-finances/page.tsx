@@ -15,6 +15,7 @@ import {
   SectionRule,
 } from "@/components/shell";
 import { formatLongDate, formatShortDate } from "@/lib/dates";
+import { resolveViewer } from "@/lib/guest";
 import {
   FINANCE_SECTIONS,
   MAX_FINANCE_BYTES,
@@ -47,14 +48,19 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { title: "My Finances" };
 
-export default function MyFinancesPage() {
+export default async function MyFinancesPage() {
+  const isGuest = (await resolveViewer())?.isGuest;
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10">
       <PageIntro
         mode="advisory"
         eyebrow="Advisory"
         title="My Finances"
-        context="Your own estate plan, income, expenses and balance sheet. Only you can open them, plus anyone you share with by name."
+        context={
+          isGuest
+            ? "Finances that a family member has shared with you, to view only."
+            : "Your own estate plan, income, expenses and balance sheet. Only you can open them, plus anyone you share with by name."
+        }
       />
       <RequireStrongSession noAuthenticator={<FinancesNeedAuthenticator />}>
         <VaultContents />
