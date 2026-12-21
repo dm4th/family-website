@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { PageIntro } from "@/components/shell";
 import { resolveViewer } from "@/lib/guest";
 import { createClient } from "@/lib/supabase/server";
+import { agentDisplayName } from "@/lib/mcp/client-name";
 import { ConnectedAgents, type AgentRow, type CallRow } from "./connected-agents";
 
 export const dynamic = "force-dynamic";
@@ -54,7 +55,7 @@ export default async function ConnectedAgentsPage() {
 
   const agents: AgentRow[] = grantList.map((g) => ({
     clientId: g.client.id,
-    name: g.client.name?.trim() || "Unnamed app",
+    name: agentDisplayName(g.client.name, "Unnamed app"),
     connectedAt: g.granted_at,
     lastUsedAt: lastUsedBy.get(g.client.id) ?? null,
   }));
@@ -74,12 +75,13 @@ export default async function ConnectedAgentsPage() {
         mode="advisory"
         eyebrow="Your account"
         title="Connected Agents"
-        context="AI agents you've allowed to act as you on the family site. Each one can do what you can do, and everything it does is recorded here."
+        context="AI agents you've allowed to act as you on the family site. Each one can do what you can do. What it does through its connection is listed here."
       />
       <ConnectedAgents
         agents={agents}
         recent={recent}
-        loadFailed={Boolean(grants.error)}
+        agentsFailed={Boolean(grants.error)}
+        activityFailed={Boolean(calls.error)}
       />
     </div>
   );

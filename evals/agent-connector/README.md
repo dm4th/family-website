@@ -24,6 +24,18 @@ psql -d t43 -v ON_ERROR_STOP=1 \
   -f supabase/tests/43-s1a-negative-suite.sql
 ```
 
+The trust no-agent-tokens migration has its own suite, on stub trust tables
+with deliberately open base policies:
+
+```bash
+psql -d t43 -v ON_ERROR_STOP=1 \
+  -f supabase/tests/43-s1a-harness.sql \
+  -f supabase/tests/43-s1a-trust-harness.sql \
+  -f supabase/migrations/20261213000001_agent_connector.sql \
+  -f supabase/migrations/20261221000001_trust_no_agent_tokens.sql \
+  -f supabase/tests/43-s1a-trust-suite.sql
+```
+
 The harness stubs `auth.uid()`, `auth.jwt()`, `auth.sessions`, `profiles`,
 `is_active()` and `is_admin()`. Expect `ALL PASSED` (30 checks).
 

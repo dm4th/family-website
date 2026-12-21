@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { FormStatus } from "@/components/form-status";
 import { createClient } from "@/lib/supabase/server";
 import { displayName } from "@/lib/display-name";
+import { agentDisplayName } from "@/lib/mcp/client-name";
 import { decideConsent } from "./actions";
 
 export const metadata: Metadata = { title: "Connect an Agent" };
@@ -63,7 +64,14 @@ export default async function ConsentPage({
     .eq("id", data.user.id)
     .maybeSingle();
   const who = displayName(profile?.full_name, profile?.email ?? data.user.email);
-  const agent = data.client.name?.trim() || "An app";
+  const agent = agentDisplayName(data.client.name, "An app");
+  // Trust documents stay closed to every agent until PRD 43 s5's opt-in
+  // (enforced in RLS, 20261221000001). Say so only to people who'd notice.
+  const [{ data: isTrustManager }, { data: trustDocs }] = await Promise.all([
+    supabase.rpc("is_trust_manager"),
+    supabase.from("trust_documents").select("id").limit(1),
+  ]);
+  const hasTrustAccess = isTrustManager === true || (trustDocs?.length ?? 0) > 0;
   const returnHost = hostOf(data.redirect_uri);
 
   return (
@@ -83,12 +91,12 @@ export default async function ConsentPage({
           {profile?.email || data.user.email ? (
             <> ({profile?.email ?? data.user.email})</>
           ) : null}
-          . Nothing more, and nothing less.
+          .{hasTrustAccess ? " The trust documents stay closed to agents." : null}
         </p>
         <p>
-          Everything it does is recorded. You can see its activity and
-          disconnect it at any time under Connected Agents in your account
-          menu.
+          The site keeps a list of what it does through this connection. You
+          can see that list and disconnect it at any time under Connected
+          Agents in your account menu.
         </p>
         <p>
           Only allow this if you started connecting {agent} yourself just now.

@@ -48,11 +48,13 @@ function when(iso: string | null, withTime = false): string {
 export function ConnectedAgents({
   agents,
   recent,
-  loadFailed,
+  agentsFailed,
+  activityFailed,
 }: {
   agents: AgentRow[];
   recent: CallRow[];
-  loadFailed: boolean;
+  agentsFailed: boolean;
+  activityFailed: boolean;
 }) {
   const router = useRouter();
 
@@ -61,10 +63,10 @@ export function ConnectedAgents({
       <BriefingPanel>
         <Eyebrow>Agents</Eyebrow>
         <FormStatus tone="error" className="mt-3">
-          {loadFailed ? "We couldn't load your agents just now. Please refresh the page." : null}
+          {agentsFailed ? "We couldn't load your agents just now. Please refresh the page." : null}
         </FormStatus>
 
-        {agents.length === 0 && !loadFailed ? (
+        {agents.length === 0 && !agentsFailed ? (
           <p className="mt-4 text-base leading-relaxed text-foreground-muted">
             No agents are connected. To connect one, add the Mathieson Family
             connector in your agent app, then sign in here when it asks.
@@ -90,7 +92,7 @@ export function ConnectedAgents({
                   triggerSize="default"
                   destructive
                   title={`Disconnect ${agent.name}?`}
-                  description={`${agent.name} will stop working with the family site right away. You can connect it again later from the agent app.`}
+                  description={`${agent.name} will be disconnected from the family site. Any access it already has ends within an hour. You can connect it again later from the agent app.`}
                   confirmLabel="Disconnect"
                   pendingLabel="Disconnecting…"
                   successMessage={`${agent.name} is disconnected.`}
@@ -111,10 +113,13 @@ export function ConnectedAgents({
 
       <BriefingPanel>
         <Eyebrow>Recent activity</Eyebrow>
-        {recent.length === 0 ? (
+        <FormStatus tone="error" className="mt-3">
+          {activityFailed ? "We couldn't load the activity list just now. Please refresh the page." : null}
+        </FormStatus>
+        {activityFailed ? null : recent.length === 0 ? (
           <p className="mt-4 text-base leading-relaxed text-foreground-muted">
-            Nothing yet. Each time an agent does something as you, it&rsquo;s
-            listed here.
+            Nothing yet. Each time an agent does something as you through its
+            connection, it&rsquo;s listed here.
           </p>
         ) : (
           <table className="mt-4 w-full text-left text-sm">
