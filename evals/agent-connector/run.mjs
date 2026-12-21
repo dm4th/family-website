@@ -74,6 +74,12 @@ const audit = await (await fetch("http://127.0.0.1:54321/__audit")).json();
 const row = audit.at(-1)?.body;
 check(audit.length === 1 && row.tool === "whoami" && row.status === "ok" && row.client_id === "cccccccc-0000-0000-0000-000000000001" && /^[0-9a-f]{64}$/.test(row.args_hash) && !("profile_id" in row), "audit: one row, own client, hashed args, profile from token", JSON.stringify(audit));
 
+// Role lookup fails: refused with 503, no tools shown, nothing audited.
+const before = (await (await fetch("http://127.0.0.1:54321/__audit")).json()).length;
+const roleErr = await rpc(jwt({ sub: "aaaaaaaa-0000-0000-0000-000000000009", session_id: "5e550000-0000-0000-0000-0000000000a9" }), "tools/list", {}, 4);
+const after = (await (await fetch("http://127.0.0.1:54321/__audit")).json()).length;
+check(roleErr.status === 503 && !roleErr.json?.result && before === after, "role lookup error: 503, no tool list", `${roleErr.status} ${roleErr.text.slice(0, 160)}`);
+
 // Metadata documents.
 for (const p of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/api/mcp"]) {
   const r = await fetch(BASE + p);

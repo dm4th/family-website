@@ -215,5 +215,8 @@ begin
 end;
 $$;
 
+-- Supabase's documented hook setup: Auth's role needs the schema as well as
+-- the function. Harmless where it already has it.
+grant usage on schema public to supabase_auth_admin;
 revoke all on function public.agent_access_token_hook(jsonb) from public, anon, authenticated;
 grant execute on function public.agent_access_token_hook(jsonb) to supabase_auth_admin;

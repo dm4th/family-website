@@ -195,6 +195,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **`aal` for agent tokens:** the agent gets a new session of its own, whose `amr` is `oauth_provider/authorization_code`, so it should read `aal1` whatever the member's browser session had (confirm by decoding the first real token in the connection test). Either way, PRD 44's `is_strong_session()` is already false for any token with `client_id`, so no agent can satisfy a strong-session policy by accident (answers the "verify during build" note in Finance tooling scope).
 - **Live-session check on every request** (`agent_token_live()`): the token's session must still exist, belong to this user and this same OAuth client, not be past `not_after`, and the member must be active. So **Disconnect and deactivation take effect on the next call**, not when the access token expires up to an hour later.
 - **The audience means "issued through the connector's OAuth flow with this member's consent"**, not "an app we vetted": dynamic registration lets anyone register a client. The consent page's return host is the defense there.
+- **A failed role lookup refuses the request (503)** rather than defaulting to "member", which would have shown a guest the member tool list (found in re-review, 2026-12-21).
 - **Arguments are hashed, never stored** (SHA-256 of canonical JSON). A member still sees that two calls asked the same thing.
 - **Paths differ from "Likely file layout"**: `mcp-handler` v2 is stateless and route-agnostic, so the route is `src/app/api/mcp/route.ts` (no `[transport]`); Connected Agents sits beside Sign-In Security at `/account/agents` (already guest-allowed) rather than `/settings/agents`; the consent page uses the `(auth)` layout.
 - **New dependencies:** `mcp-handler@2.5`, `@modelcontextprotocol/server@2.5`, `zod@4` (now a direct dependency; it was already in the tree).
@@ -202,11 +203,11 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Verification**
 - `tsc`, `eslint .` and `next build` pass.
 - Database negative suite, 30 checks, all pass on Postgres 16 with a stub `auth` schema ([evals/agent-connector/README.md](../evals/agent-connector/README.md)).
-- End-to-end through `next start` with a mock Supabase and real ES256 tokens, 21 checks, all pass: every bad-token case gets 401, a valid token sees exactly `[whoami]`, one audit row is written, both metadata documents are right, and the consent sign-in round trip sets the cookie only for the consent page.
+- End-to-end through `next start` with a mock Supabase and real ES256 tokens, 22 checks, all pass: every bad-token case gets 401, a failed role lookup gets 503 with no tool list, a valid token sees exactly `[whoami]`, one audit row is written, both metadata documents are right, and the consent sign-in round trip sets the cookie only for the consent page.
 - **Not yet done (needs prod):** the real OAuth dance and the Claude / Duet / Muse connection tests.
 
 **Owner steps before the connection tests** (in this order; all dashboard, no secrets in the repo)
-1. Apply `20261213000001_agent_connector.sql` to prod.
+1. Apply `20261213000001_agent_connector.sql` to prod. While in the dashboard, check Settings → JWT Keys: the **current signing key should be asymmetric** (ECC or RSA). With the legacy HS256 secret, `getClaims()` can't verify locally and falls back to Auth's `GET /user`, which Supabase accepts OAuth tokens on only *temporarily*; when that changes, every agent call would start failing (closed, but broken).
 2. Authentication → Hooks → **Customize Access Token** → Postgres function `public.agent_access_token_hook`. Until this is on, `/api/mcp` refuses every token (fails closed).
 3. Authentication → OAuth Server: authorization path **`/oauth/consent`** (Site URL must be `https://www.mathiesonfamily.app`), and **dynamic client registration on**.
 4. Add the connector in Claude (Settings → Connectors → Add custom connector → `https://www.mathiesonfamily.app/api/mcp`), sign in, Allow, ask "who am I on the family site?". Check the call on Connected Agents, Disconnect, and confirm the next call fails. Then Duet, then Muse. Record each app's exact steps here for the family how-to page.
@@ -214,6 +215,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Open follow-ups**
 - **The vaults before 40 s4.** An agent token is a normal Supabase user JWT, so whoever holds it could also call Supabase's REST API directly, not only `/api/mcp`. That is the parity principle, and it is fine everywhere except the trust vault, whose reads won't require a strong session until 40 s4 (which then excludes agent tokens). Until 40 s4 is live, **a trust manager or grantee shouldn't connect an agent**, or 40 s4 lands first. The finance vault (42) starts with `is_strong_session()` in its policies, so it is covered from day one.
 - Writes (slice 2) should record the audit row **before** acting, or in the same transaction, so a write can never happen unrecorded. Read tools can keep recording after.
+- **CSP `form-action`** ([next.config.ts](../next.config.ts), PRD 28, still report-only): Allow and Don't Allow are a server-action form whose redirect goes to the agent's own site. With JavaScript on, that's a client navigation and `form-action` doesn't apply. A no-JavaScript submit is a real form POST whose redirect chain Chrome checks against `form-action`, so it would be blocked once enforcement flips. Decide at the flip: accept it (JS is required site-wide in practice) or render the consent buttons as plain links.
 - An admin view of `agent_call_counts()` (the function exists; no page shows it yet).
 - Connection-test results and per-agent setup steps (above).
 
