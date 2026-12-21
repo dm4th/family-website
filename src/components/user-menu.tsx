@@ -85,6 +85,9 @@ export function UserMenu({
         <DropdownMenuItem asChild>
           <Link href="/account/security">Sign-In Security</Link>
         </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/account/agents">Connected Agents</Link>
+        </DropdownMenuItem>
         {!isGuest && (
           <DropdownMenuItem asChild>
             <Link href="/invite">Invite Someone</Link>

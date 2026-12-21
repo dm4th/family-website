@@ -69,7 +69,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 |---|---|---|---|
 | 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project | ✅ (PR #70) |
 | 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen | ✅ (PR #69); prod walk recorded 2026-12-13 |
-| 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ⬜ |
+| 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | 🔨 (PR #73) |
 | 2 | **40 s4**: strong session on every trust-vault read | 44 merged **and 44's prod walk recorded**; **Dad + Dan enroll an authenticator app before the migration** | ⬜ |
 | 2 | **42 s1**: encrypted personal finance vault | 44 merged **and 44's prod walk recorded**; `FINANCE_KEK` in Vercel Production | ⬜ |
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ⬜ |
@@ -86,6 +86,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [x] YouTube Brand channel + Google Cloud project (YouTube Data API, OAuth consent screen published to Production) → 41 s1
 - [x] Passkeys enabled in Supabase + RP ID `mathiesonfamily.app` confirmed (permanent) → 44 (done 2026-11-28; origins are `https://www.mathiesonfamily.app` and the apex. Localhost isn't allowed; 44 is verified on `www` after merge, see PRD 44)
 - [x] Supabase OAuth 2.1 server enabled → 43 s1a
+- [ ] 43 s1a's two migrations applied to prod (the trust no-agent-tokens one **before** dynamic registration is turned on), then the **Customize Access Token** hook set to `public.agent_access_token_hook`, then the OAuth server's authorization path set to `/oauth/consent` with dynamic client registration on → 43 s1a's connection tests (steps in PRD 43 → Implementation)
 - [x] `FINANCE_KEK` added to Vercel **Production only** → 42 s1 (done 2026-12-21)
 - [ ] Dad + Dan each enrolled an **authenticator app** (a passkey too if they like), **right after 44 merges** → 40 s4's migration. Enroll right away: whoever enrolls the first app on an account owns its strong status (decided on PR #69, 2026-11-29). **Dan done 2026-12-13; Dad pending (next week)**
 - [x] **44's prod walk recorded** in PRD 44 (Dan, on `www` after merge: enroll the app, add a passkey, record the decoded `aal`/`amr`, confirm an email-link session can't add a passkey or remove the app). If `amr` isn't `passkey`, a follow-up PR lands first → 40 s4, 42 s1 (done 2026-12-13: `amr` is `passkey` and all three attack checks were refused, see PRD 44)

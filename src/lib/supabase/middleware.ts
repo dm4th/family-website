@@ -1,6 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabasePublicKey, getSupabaseUrl } from "./env";
+import {
+  CONSENT_RETURN_COOKIE,
+  consentReturnPath,
+} from "@/lib/auth/consent-return";
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -48,13 +52,34 @@ export async function updateSession(request: NextRequest) {
     // route itself returns 401 without a valid token. Nothing else under /api
     // is exempted.
     pathname.startsWith("/api/ics/") ||
+    // The agent connector (PRD 43) authorizes with an OAuth bearer token in
+    // the Authorization header, never the session cookie; the route returns
+    // 401 without a valid connector token. Its RFC 9728 metadata must be
+    // readable by an agent that has no session at all.
+    pathname === "/api/mcp" ||
+    pathname.startsWith("/.well-known/oauth-protected-resource") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico";
 
   if (!user && !isPublicPath) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    return NextResponse.redirect(url);
+    const redirect = NextResponse.redirect(url);
+    // An agent's sign-in (PRD 43) lands on the consent page; someone signed
+    // out must sign in first and then come back to it. Remember just that
+    // one destination for a few minutes. Every sign-in path reads it back
+    // through consentReturnPath(), which accepts nothing else.
+    const consentReturn = consentReturnPath(pathname + request.nextUrl.search);
+    if (consentReturn) {
+      redirect.cookies.set(CONSENT_RETURN_COOKIE, consentReturn, {
+        httpOnly: true,
+        secure: request.nextUrl.protocol === "https:",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 15 * 60,
+      });
+    }
+    return redirect;
   }
 
   // Deactivation gate (PRD 26, defense layer 2 — UX + early block). RLS is the
@@ -107,6 +132,9 @@ function isGuestAllowedPath(pathname: string): boolean {
     // own Auth factors.
     pathname === "/account" ||
     pathname.startsWith("/account/") ||
+    // Agent connector consent (PRD 43): a guest may connect an agent, which
+    // then has exactly the guest's permissions.
+    pathname === "/oauth/consent" ||
     // Advisory (PRD 40): the trust's adviser and accountant are guest-role
     // accounts holding per-document grants. Same posture as the properties
     // prefix — RLS + the page's default-deny access model do the real work,
