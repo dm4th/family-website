@@ -1277,7 +1277,7 @@ export const strongSessionRecoveryCodes = pgTable(
 
 // ============================================================================
 // Personal finance vault (PRD 42). Mirrors
-// 20261221000001_personal_finance_vault.sql. Names and file bytes are
+// 20261221000002_personal_finance_vault.sql. Names and file bytes are
 // ciphertext; the master key is only ever in Vercel's Production env.
 // ============================================================================
 
@@ -1389,6 +1389,9 @@ export const personalFinanceDevices = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    noticeSentAt: timestamp("notice_sent_at", { withTimezone: true }),
+    noticeTriedAt: timestamp("notice_tried_at", { withTimezone: true }),
+    noticeAttempts: integer("notice_attempts").notNull().default(0),
   },
   (table) => [primaryKey({ columns: [table.userId, table.deviceHash] })],
 );

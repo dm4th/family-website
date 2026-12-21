@@ -18,6 +18,7 @@ import {
   unwrapDek,
   type KekRing,
 } from "./keys";
+import { checkBrowser } from "./notices";
 import type { FinanceSection } from "./shared";
 
 export const DEVICE_COOKIE = "finance_device";
@@ -65,17 +66,14 @@ export async function openVault(): Promise<
   const opened = await openVaultForDevice();
   if (!opened.ok) return opened;
 
-  // Nothing is decrypted for a browser the owner hasn't been told about.
-  const { supabase, ring, userId } = opened.vault;
+  // Nothing is decrypted for a browser that isn't in the log, and an email
+  // about it that hasn't gone out yet is tried again here.
+  const { vault } = opened;
   const cookie = (await cookies()).get(DEVICE_COOKIE)?.value;
-  if (!cookie) return { ok: false, reason: "new-device" };
-  const { data } = await supabase
-    .from("personal_finance_devices")
-    .select("user_id")
-    .eq("user_id", userId)
-    .eq("device_hash", deviceHash(ring.current, userId, cookie))
-    .maybeSingle();
-  if (!data) return { ok: false, reason: "new-device" };
+  const known =
+    cookie &&
+    (await checkBrowser(vault, deviceHash(vault.ring.current, vault.userId, cookie)));
+  if (!known) return { ok: false, reason: "new-device" };
   return opened;
 }
 
@@ -211,13 +209,24 @@ export type FinanceEventRow = {
   created_at: string;
 };
 
-export async function loadEvents(vault: Vault): Promise<FinanceEventRow[]> {
+/** The page leads with the latest few; older pages are longer. */
+export const RECENT_EVENTS = 20;
+const OLDER_EVENTS = 100;
+
+/** One page of the log, newest first. Page 0 is the latest. */
+export async function loadEvents(
+  vault: Vault,
+  page: number,
+): Promise<{ events: FinanceEventRow[]; hasOlder: boolean }> {
+  const size = page === 0 ? RECENT_EVENTS : OLDER_EVENTS;
+  const from = page === 0 ? 0 : RECENT_EVENTS + (page - 1) * OLDER_EVENTS;
   const { data, error } = await vault.supabase
     .from("personal_finance_events")
     .select("id, event, actor_id, document_id, section, grantee_id, created_at")
     .order("created_at", { ascending: false })
-    .limit(20)
+    .order("id")
+    .range(from, from + size) // One extra row, to know whether there are more.
     .returns<FinanceEventRow[]>();
   if (error) throw new Error("could not load finance activity");
-  return data;
+  return { events: data.slice(0, size), hasOlder: data.length > size };
 }

@@ -17,6 +17,7 @@ import {
 import { formatLongDate, formatShortDate } from "@/lib/dates";
 import { resolveViewer } from "@/lib/guest";
 import {
+  FINANCE_PATH,
   FINANCE_SECTIONS,
   MAX_FINANCE_BYTES,
   financeSectionLabel,
@@ -48,7 +49,17 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { title: "My Finances" };
 
-export default async function MyFinancesPage() {
+export default async function MyFinancesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ activity?: string | string[] }>;
+}) {
+  // ?activity=N is the Nth page of older activity.
+  const { activity } = await searchParams;
+  const activityPage =
+    typeof activity === "string" && /^[1-9]\d{0,4}$/.test(activity)
+      ? Number(activity)
+      : 0;
   const isGuest = (await resolveViewer())?.isGuest;
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10">
@@ -63,7 +74,7 @@ export default async function MyFinancesPage() {
         }
       />
       <RequireStrongSession noAuthenticator={<FinancesNeedAuthenticator />}>
-        <VaultContents />
+        <VaultContents activityPage={activityPage} />
       </RequireStrongSession>
     </div>
   );
@@ -97,7 +108,7 @@ function FinancesNeedAuthenticator() {
   );
 }
 
-async function VaultContents() {
+async function VaultContents({ activityPage }: { activityPage: number }) {
   const opened = await openVault();
   if (!opened.ok) {
     return (
@@ -153,6 +164,7 @@ async function VaultContents() {
           vault={vault}
           documents={mine}
           shares={shares.filter((s) => s.owner_id === vault.userId)}
+          activityPage={activityPage}
         />
       )}
     </div>
@@ -308,6 +320,10 @@ function SharedRegister({
   );
 }
 
+function activityHref(page: number): string {
+  return page === 0 ? FINANCE_PATH : `${FINANCE_PATH}?activity=${page}`;
+}
+
 function eventTitle(
   e: FinanceEventRow,
   documentNames: Map<string, string>,
@@ -341,13 +357,15 @@ async function OwnerControls({
   vault,
   documents,
   shares,
+  activityPage,
 }: {
   vault: Vault;
   documents: FinanceDocument[];
   shares: Awaited<ReturnType<typeof loadShares>>;
+  activityPage: number;
 }) {
-  const [events, { data: profiles }] = await Promise.all([
-    loadEvents(vault),
+  const [{ events, hasOlder }, { data: profiles }] = await Promise.all([
+    loadEvents(vault, activityPage),
     vault.supabase
       .from("profiles")
       .select("id, full_name, email, deactivated_at")
@@ -395,7 +413,9 @@ async function OwnerControls({
         <BriefingPanel>
           <PanelHeader>
             <PanelEyebrow>The record</PanelEyebrow>
-            <PanelTitle>Recent Activity</PanelTitle>
+            <PanelTitle>
+              {activityPage === 0 ? "Recent Activity" : "Older Activity"}
+            </PanelTitle>
             <PanelDescription>
               Every addition, open, share and removal. Only you can see this,
               and nothing can be edited out of it.
@@ -414,6 +434,24 @@ async function OwnerControls({
                 />
               ))}
             </ActivityDigest>
+          )}
+          {(hasOlder || activityPage > 0) && (
+            <div className="flex flex-wrap gap-3">
+              {activityPage > 0 && (
+                <Button asChild variant="outline" size="sm">
+                  <Link href={activityHref(activityPage - 1)} scroll={false}>
+                    Show Newer
+                  </Link>
+                </Button>
+              )}
+              {hasOlder && (
+                <Button asChild variant="outline" size="sm">
+                  <Link href={activityHref(activityPage + 1)} scroll={false}>
+                    Show Older
+                  </Link>
+                </Button>
+              )}
+            </div>
           )}
         </BriefingPanel>
       </div>

@@ -188,7 +188,7 @@ Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparat
 
 | What | Where |
 |---|---|
-| Tables, RLS, audit triggers, bucket | `supabase/migrations/20261221000001_personal_finance_vault.sql` |
+| Tables, RLS, audit triggers, bucket | `supabase/migrations/20261221000002_personal_finance_vault.sql` |
 | Negative suite (one rolled-back transaction) | `supabase/tests/prd42-finance-vault.sql` |
 | Master key, wrapping, names, share seals | `src/lib/personal-finance/keys.ts` (server) |
 | File encryption | `src/lib/personal-finance/file-crypto.ts` (browser) |
@@ -206,7 +206,9 @@ Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparat
 - **The database writes the audit log.** Triggers and definer functions log uploads, removals and share changes in the same transaction, so the REST API can't skip them. An open is logged by the server before it hands over the key, and an open that can't be logged doesn't happen.
 - **Wrapped keys are bound to their row** (id, owner, section). Someone who kept a wrapped key from an ended share can't paste it into their own row and have the server unwrap it.
 - **Shares carry a seal** (an HMAC from the master key). A share row written straight into the database opens nothing.
-- **A new browser is announced before anything is shown.** The first open from a browser registers it, logs it and sends the email. An email that fails to send is logged and doesn't block the page.
+- **A new browser is announced before anything is shown.** The first open from a browser registers it, logs it and sends the email. An email that fails to send doesn't block the page. It is tried again on later visits, after 5 minutes, then 10, 20 and so on, until it goes out (from the review of PR #75).
+- **Ten new browsers per person per day.** Without a limit, someone the owner shares with could flood the owner's log. Browsers already known still open.
+- **The whole log can be read.** The page leads with the latest 20 entries, with Show Older and Show Newer below.
 - **A share recipient's new browser also emails the owner.** To do that, the database gives the recipient's session the owner's sign-in address. Only people the owner shared with can get it.
 - **Emails go to the Auth sign-in address,** because members can edit `profiles.email`.
 - **Files are limited to 45MB,** because the bucket limit is 50MB.
@@ -227,9 +229,10 @@ Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparat
 
 ### Verified before merge (local Supabase, all repo migrations, `next start`)
 
-- Negative suite: 86 checks, 0 failed.
+- Negative suite: 94 checks, 0 failed.
 - Crypto checks: 38 passed.
 - Browser walk in Chromium: locked screen, authenticator-app step-up, upload, open, replace, remove, share, revoke, grantee, guest, admin, forged share, stolen wrapped key, weak session on an open page, blocked cross-origin fetch.
+- New-browser email, against a stand-in mail server: a failed send leaves the vault open and is retried once due, then never again.
 - Rotation: a wrong old key changed nothing; the dry run changed nothing; after applying, names, files and shares opened with only the new key; forged rows were reported and skipped.
 
 ### Not verified yet (Dan)

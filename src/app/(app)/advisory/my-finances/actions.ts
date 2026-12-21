@@ -2,15 +2,9 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 
-import {
-  financeGranteeNewDeviceEmail,
-  financeNewDeviceEmail,
-  financeShareEmail,
-} from "@/lib/email/finance-email";
-import type { RenderedEmail } from "@/lib/email/booking-emails";
-import { sendEmail } from "@/lib/email/resend";
+import { financeShareEmail } from "@/lib/email/finance-email";
 import { encryptedSize } from "@/lib/personal-finance/file-crypto";
 import {
   deviceHash,
@@ -19,6 +13,13 @@ import {
   sealShare,
   wrapDek,
 } from "@/lib/personal-finance/keys";
+import {
+  checkBrowser,
+  financeUrl,
+  nameOf,
+  notify,
+  ownEmail,
+} from "@/lib/personal-finance/notices";
 import {
   FINANCE_BUCKET,
   FINANCE_PATH,
@@ -58,40 +59,6 @@ async function requireVault(): Promise<{ ok: true; vault: Vault } | Failure> {
   return opened;
 }
 
-// ── Notices ─────────────────────────────────────────────────────────────────
-
-async function financeUrl(): Promise<string> {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
-  if (configured) return `${configured}${FINANCE_PATH}`;
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host");
-  return `${h.get("x-forwarded-proto") ?? "https"}://${host}${FINANCE_PATH}`;
-}
-
-/** Best effort, like every email here. The audit log is the record. */
-async function notify(to: string | undefined, email: RenderedEmail) {
-  if (!to) return;
-  const result = await sendEmail({ to: [to], ...email });
-  if (!result.ok && !result.skipped) {
-    console.error("[finance] a notice could not be sent");
-  }
-}
-
-/** The Auth sign-in address. profiles.email is not used: members can edit it. */
-async function ownEmail(vault: Vault): Promise<string | undefined> {
-  const { data } = await vault.supabase.auth.getUser();
-  return data.user?.email;
-}
-
-async function nameOf(vault: Vault, profileId: string): Promise<string | null> {
-  const { data } = await vault.supabase
-    .from("profiles")
-    .select("full_name, email")
-    .eq("id", profileId)
-    .maybeSingle<{ full_name: string | null; email: string }>();
-  return data ? data.full_name?.trim() || data.email : null;
-}
-
 // ── Devices ─────────────────────────────────────────────────────────────────
 
 /**
@@ -111,13 +78,19 @@ export async function registerFinanceDevice(): Promise<ActionResult> {
       ? existing
       : randomBytes(32).toString("base64url");
 
-  const { data, error } = await vault.supabase.rpc(
-    "register_personal_finance_device",
-    { p_device_hash: deviceHash(vault.ring.current, vault.userId, token) },
-  );
+  const hash = deviceHash(vault.ring.current, vault.userId, token);
+  const { error } = await vault.supabase.rpc("register_personal_finance_device", {
+    p_device_hash: hash,
+  });
   if (error) {
     console.error("[finance] device registration failed", error.code);
-    return { ok: false, message: "We couldn't open your finances. Please try again." };
+    return {
+      ok: false,
+      message:
+        error.code === "54000"
+          ? "Your finances have been opened from too many new browsers today. Use one you've used before, or try again tomorrow."
+          : "We couldn't open your finances. Please try again.",
+    };
   }
 
   jar.set(DEVICE_COOKIE, token, {
@@ -128,19 +101,7 @@ export async function registerFinanceDevice(): Promise<ActionResult> {
     maxAge: 60 * 60 * 24 * 400,
   });
 
-  const result = data as { is_new: boolean; owner_emails: string[] };
-  if (result.is_new) {
-    const url = await financeUrl();
-    await notify(await ownEmail(vault), financeNewDeviceEmail({ url }));
-    if (result.owner_emails.length > 0) {
-      const granteeName =
-        (await nameOf(vault, vault.userId)) ?? "Someone you share with";
-      for (const to of result.owner_emails) {
-        await notify(to, financeGranteeNewDeviceEmail({ granteeName, url }));
-      }
-    }
-  }
-
+  await checkBrowser(vault, hash);
   revalidatePath(FINANCE_PATH);
   return { ok: true };
 }

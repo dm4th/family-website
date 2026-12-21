@@ -129,6 +129,11 @@ create table public.personal_finance_devices (
   user_id uuid not null references public.profiles (id) on delete cascade,
   device_hash text not null check (length(device_hash) between 40 and 100),
   created_at timestamptz not null default now(),
+  -- The "new browser" email: when it went out, and tries so far. Unsent, it is
+  -- tried again on later visits (claim_personal_finance_device_notice).
+  notice_sent_at timestamptz,
+  notice_tried_at timestamptz,
+  notice_attempts integer not null default 0,
   primary key (user_id, device_hash)
 );
 
@@ -195,7 +200,8 @@ grant insert (owner_id, grantee_id, section, seal, kek_version)
 grant select on public.personal_finance_events to authenticated;
 grant insert (owner_id, actor_id, event, document_id, section)
   on public.personal_finance_events to authenticated;
-grant select on public.personal_finance_devices to authenticated;
+-- Not device_hash: whoever knows a browser's hash could mark its email as sent.
+grant select (user_id, created_at) on public.personal_finance_devices to authenticated;
 
 -- ---- the gate every table shares: active AND strong ------------------------
 create policy "personal_finance_documents: active and strong"
@@ -396,30 +402,40 @@ revoke all on function public.finish_personal_finance_upload(uuid) from public, 
 grant execute on function public.finish_personal_finance_upload(uuid) to authenticated;
 
 -- Remember this browser for the caller. When it is new, log it in the caller's
--- vault and in every vault shared with them, and return the sign-in addresses
--- of those other owners so the server can tell them. (An owner's address is
--- only ever returned to someone that owner chose to share with.)
+-- vault and in every vault shared with them. Ten new browsers a day is plenty
+-- for a person, and stops anyone flooding the log of someone who shares with
+-- them. Browsers already known are not affected by the limit.
 create or replace function public.register_personal_finance_device(p_device_hash text)
-returns jsonb
+returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
   v_uid uuid := (select auth.uid());
-  v_count integer;
 begin
   if v_uid is null or not public.is_active() or not public.is_strong_session() then
     raise exception 'Not allowed' using errcode = '42501';
   end if;
 
-  insert into public.personal_finance_devices (user_id, device_hash)
-  values (v_uid, p_device_hash)
-  on conflict do nothing;
-  get diagnostics v_count = row_count;
-  if v_count = 0 then
-    return jsonb_build_object('is_new', false, 'owner_emails', '[]'::jsonb);
+  -- One at a time per person, so parallel calls can't slip past the limit.
+  perform pg_advisory_xact_lock(hashtextextended('finance-device:' || v_uid, 0));
+
+  if exists (
+    select 1 from public.personal_finance_devices
+     where user_id = v_uid and device_hash = p_device_hash
+  ) then
+    return;
   end if;
+  if (
+    select count(*) from public.personal_finance_devices
+     where user_id = v_uid and created_at > now() - interval '1 day'
+  ) >= 10 then
+    raise exception 'Too many new browsers today' using errcode = '54000';
+  end if;
+
+  insert into public.personal_finance_devices (user_id, device_hash)
+  values (v_uid, p_device_hash);
 
   insert into public.personal_finance_events (owner_id, actor_id, event)
   select v_uid, v_uid, 'new_device'
@@ -427,9 +443,53 @@ begin
   select s.owner_id, v_uid, 'new_device'
     from public.personal_finance_shares s
    where s.grantee_id = v_uid;
+end;
+$$;
+
+revoke all on function public.register_personal_finance_device(text) from public, anon;
+grant execute on function public.register_personal_finance_device(text) to authenticated;
+
+-- Is this browser known, and is its "new browser" email due? The server asks
+-- on every page load and action, before it decrypts anything. A due email is
+-- claimed by asking, so two requests don't both send it; if it isn't then
+-- confirmed, it comes due again after 5 minutes, then 10, 20 and so on.
+--
+-- When due, this returns the sign-in addresses of the other owners to tell.
+-- (An owner's address only ever goes to someone that owner shares with.)
+create or replace function public.claim_personal_finance_device_notice(p_device_hash text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := (select auth.uid());
+begin
+  if v_uid is null or not public.is_active() or not public.is_strong_session()
+     or not exists (
+       select 1 from public.personal_finance_devices
+        where user_id = v_uid and device_hash = p_device_hash
+     ) then
+    return jsonb_build_object('known', false, 'due', false, 'owner_emails', '[]'::jsonb);
+  end if;
+
+  update public.personal_finance_devices
+     set notice_tried_at = now(), notice_attempts = notice_attempts + 1
+   where user_id = v_uid
+     and device_hash = p_device_hash
+     and notice_sent_at is null
+     and (
+       notice_tried_at is null
+       or notice_tried_at
+          < now() - interval '5 minutes' * power(2, least(notice_attempts, 10) - 1)
+     );
+  if not found then
+    return jsonb_build_object('known', true, 'due', false, 'owner_emails', '[]'::jsonb);
+  end if;
 
   return jsonb_build_object(
-    'is_new', true,
+    'known', true,
+    'due', true,
     'owner_emails', (
       select coalesce(jsonb_agg(distinct u.email), '[]'::jsonb)
         from public.personal_finance_shares s
@@ -442,8 +502,28 @@ begin
 end;
 $$;
 
-revoke all on function public.register_personal_finance_device(text) from public, anon;
-grant execute on function public.register_personal_finance_device(text) to authenticated;
+revoke all on function public.claim_personal_finance_device_notice(text) from public, anon;
+grant execute on function public.claim_personal_finance_device_notice(text) to authenticated;
+
+-- The email went out. Needs the browser's hash, which only the server can make
+-- and nobody can read back.
+create or replace function public.confirm_personal_finance_device_notice(p_device_hash text)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  update public.personal_finance_devices
+     set notice_sent_at = now()
+   where user_id = (select auth.uid())
+     and device_hash = p_device_hash
+     and notice_sent_at is null
+     and public.is_active()
+     and public.is_strong_session();
+$$;
+
+revoke all on function public.confirm_personal_finance_device_notice(text) from public, anon;
+grant execute on function public.confirm_personal_finance_device_notice(text) to authenticated;
 
 -- Names of the people who share with the caller. A guest can't read other
 -- profiles, so without this an accountant would see "someone's" finances.

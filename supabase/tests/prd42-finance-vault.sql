@@ -1,5 +1,5 @@
 -- PRD 42 slice 1 verification: run as postgres on a database that has had
--- 20261221000001_personal_finance_vault.sql applied.
+-- 20261221000002_personal_finance_vault.sql applied.
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/prd42-finance-vault.sql
 --
@@ -66,7 +66,7 @@ begin
     raise exception using errcode = 'ZZ042';  -- it worked: undo it, and fail
   exception
     when sqlstate 'ZZ042' then perform pg_temp.t(p_label, false);
-    when insufficient_privilege or no_data_found then perform pg_temp.t(p_label, true);
+    when insufficient_privilege or no_data_found or program_limit_exceeded then perform pg_temp.t(p_label, true);
     when others then
       perform pg_temp.t(p_label || ' [unexpected ' || sqlstate || ' ' || sqlerrm || ']', false);
   end;
@@ -223,10 +223,37 @@ select pg_temp.touches('G deletes 0 shares', 0, 'delete from public.personal_fin
 select pg_temp.t('G may not write or delete the object',
   not public.can_access_personal_object(:'D1', 'insert')
   and not public.can_access_personal_object(:'D1', 'delete'));
-select pg_temp.t('a new browser for G returns O''s address, and only O''s',
-  public.register_personal_finance_device(repeat('g', 43)) -> 'owner_emails' = '["p42-1@test.local"]'::jsonb);
-select pg_temp.t('the same browser again is not new',
-  public.register_personal_finance_device(repeat('g', 43)) = '{"is_new": false, "owner_emails": []}'::jsonb);
+select pg_temp.t('an unknown browser is not known, and names nobody',
+  public.claim_personal_finance_device_notice(repeat('g', 43)) = '{"known": false, "due": false, "owner_emails": []}'::jsonb);
+select public.register_personal_finance_device(repeat('g', 43));
+select public.register_personal_finance_device(repeat('g', 43));  -- again: not logged twice, see the log check
+select pg_temp.t('a new browser for G owes an email to O, and only O',
+  public.claim_personal_finance_device_notice(repeat('g', 43)) = '{"known": true, "due": true, "owner_emails": ["p42-1@test.local"]}'::jsonb);
+select pg_temp.t('a claimed email is not due again at once',
+  public.claim_personal_finance_device_notice(repeat('g', 43)) = '{"known": true, "due": false, "owner_emails": []}'::jsonb);
+select pg_temp.refused('G cannot read a browser hash', 'select device_hash from public.personal_finance_devices');
+reset role;
+update public.personal_finance_devices set notice_tried_at = now() - interval '6 minutes' where device_hash = repeat('g', 43);
+select pg_temp.be(5);
+select pg_temp.t('an email that was never confirmed comes due again',
+  (public.claim_personal_finance_device_notice(repeat('g', 43)) ->> 'due')::boolean);
+reset role;
+update public.personal_finance_devices set notice_tried_at = now() - interval '6 minutes' where device_hash = repeat('g', 43);
+select pg_temp.be(5);
+select pg_temp.t('the wait doubles after a second failure',
+  not (public.claim_personal_finance_device_notice(repeat('g', 43)) ->> 'due')::boolean);
+select pg_temp.be(4);
+select public.confirm_personal_finance_device_notice(repeat('g', 43));
+reset role;
+select pg_temp.t('M cannot confirm G''s email', (
+  select notice_sent_at is null from public.personal_finance_devices where device_hash = repeat('g', 43)));
+select pg_temp.be(5);
+select public.confirm_personal_finance_device_notice(repeat('g', 43));
+reset role;
+update public.personal_finance_devices set notice_tried_at = now() - interval '9 days' where device_hash = repeat('g', 43);
+select pg_temp.be(5);
+select pg_temp.t('a confirmed email is never due again',
+  not (public.claim_personal_finance_device_notice(repeat('g', 43)) ->> 'due')::boolean);
 select pg_temp.be(5, 'email');
 select pg_temp.t('G on an email link sees nothing', pg_temp.sees() = '0|0|0|0|0');
 select pg_temp.t('G on an email link learns no names',
@@ -278,6 +305,13 @@ select pg_temp.touches('owner stops sharing with G', 1,
 select pg_temp.be(5);
 select pg_temp.t('G is cut off at once', pg_temp.sees() = '0|0|1|1|0');
 select pg_temp.refused('G can no longer log a view', pg_temp.view_sql(:'D3', 5, 'estate_plan'));
+select pg_temp.be(7);
+select public.register_personal_finance_device(repeat('e', 40) || lpad(n::text, 3, '0'))
+  from generate_series(1, 10) n;
+select pg_temp.refused('an 11th new browser in a day is refused',
+  $$select public.register_personal_finance_device(repeat('e', 43))$$);
+select pg_temp.t('a browser already known still opens',
+  (public.claim_personal_finance_device_notice(repeat('e', 40) || '001') ->> 'known')::boolean);
 select pg_temp.be(1);
 select pg_temp.touches('owner removes a document', 1,
   format('delete from public.personal_finance_documents where id = %L', :'D2'));
