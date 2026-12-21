@@ -436,7 +436,7 @@ async function OwnerControls({
             </ActivityDigest>
           )}
           {(hasOlder || activityPage > 0) && (
-            <div className="flex flex-wrap gap-3">
+            <div className="mt-5 flex flex-wrap gap-3">
               {activityPage > 0 && (
                 <Button asChild variant="outline" size="sm">
                   <Link href={activityHref(activityPage - 1)} scroll={false}>
