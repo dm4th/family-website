@@ -131,6 +131,13 @@ export const NAV_GROUPS: NavGroupDef[] = [
         description: "The trust's papers, shared by name",
       },
       {
+        // PRD 42. Shown to every member: each person's page is their own, and
+        // it explains itself before asking for a strong sign-in.
+        label: "My Finances",
+        href: "/advisory/my-finances",
+        description: "Your own papers, private to you",
+      },
+      {
         label: "Documents & AI",
         href: "/coming-soon/documents",
         description: "Plain-language answers from trust documents",

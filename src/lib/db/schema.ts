@@ -1274,3 +1274,121 @@ export const strongSessionRecoveryCodes = pgTable(
     index("strong_session_recovery_codes_user_idx").on(table.userId),
   ],
 );
+
+// ============================================================================
+// Personal finance vault (PRD 42). Mirrors
+// 20261221000001_personal_finance_vault.sql. Names and file bytes are
+// ciphertext; the master key is only ever in Vercel's Production env.
+// ============================================================================
+
+export type FinanceEventKind =
+  | "uploaded"
+  | "replaced"
+  | "viewed"
+  | "document_deleted"
+  | "share_added"
+  | "share_revoked"
+  | "new_device";
+
+export const personalFinanceDocuments = pgTable(
+  "personal_finance_documents",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    section: text("section").notNull(),
+    nameCiphertext: text("name_ciphertext").notNull(),
+    wrappedDek: text("wrapped_dek").notNull(),
+    kekVersion: integer("kek_version").notNull(),
+    storagePath: text("storage_path").notNull().unique(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    // Self-reference typed loosely, as in trust_documents; the SQL is
+    // authoritative.
+    replacesId: uuid("replaces_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    /** Null until the encrypted file has arrived. */
+    uploadedAt: timestamp("uploaded_at", { withTimezone: true }),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("personal_finance_documents_owner_idx").on(
+      table.ownerId,
+      table.section,
+      table.createdAt.desc(),
+    ),
+    index("personal_finance_documents_replaces_idx").on(table.replacesId),
+  ],
+);
+
+export const personalFinanceShares = pgTable(
+  "personal_finance_shares",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    granteeId: uuid("grantee_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    /** Null means every section. */
+    section: text("section"),
+    /** Made by the server; a row without a valid one opens nothing. */
+    seal: text("seal").notNull(),
+    kekVersion: integer("kek_version").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("personal_finance_shares_grantee_idx").on(table.granteeId)],
+);
+
+// Append-only at the SQL level: no update or delete for any role.
+export const personalFinanceEvents = pgTable(
+  "personal_finance_events",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    event: text("event").$type<FinanceEventKind>().notNull(),
+    documentId: uuid("document_id").references(
+      () => personalFinanceDocuments.id,
+      { onDelete: "set null" },
+    ),
+    section: text("section"),
+    granteeId: uuid("grantee_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("personal_finance_events_owner_idx").on(
+      table.ownerId,
+      table.createdAt.desc(),
+    ),
+    index("personal_finance_events_document_idx").on(table.documentId),
+  ],
+);
+
+export const personalFinanceDevices = pgTable(
+  "personal_finance_devices",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    deviceHash: text("device_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.deviceHash] })],
+);

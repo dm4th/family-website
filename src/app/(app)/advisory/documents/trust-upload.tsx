@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
-import { Button } from "@/components/ui/button";
+import { DocumentDropZone } from "@/components/document-drop-zone";
 import { createClient } from "@/lib/supabase/client";
 import { prepareImageForUpload } from "@/lib/image-resize";
 import {
@@ -175,16 +175,18 @@ export function TrustUpload() {
   return (
     <div className="flex flex-col gap-5">
       <div className="grid gap-5 lg:grid-cols-2">
-        <DropZone
-          kind="document"
+        <DocumentDropZone
+          accept="application/pdf"
+          eyebrow="The originals"
           title="Trust Documents"
           description="The trust's digital originals. Drag PDFs here, straight from the old Dropbox folder."
           formats={`PDF · up to ${MAX_MB}MB each`}
           disabled={isBusy}
           onFiles={(files) => void uploadBatch(files, "document")}
         />
-        <DropZone
-          kind="scan"
+        <DocumentDropZone
+          accept="image/*,application/pdf"
+          eyebrow="The notebook"
           title="Notebook Pages"
           description="Photos or scans of the handwritten notebook. Reading and review come next; for now they are stored safely."
           formats="JPG, PNG, HEIC, or scanned PDF"
@@ -232,82 +234,6 @@ export function TrustUpload() {
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-function DropZone({
-  kind,
-  title,
-  description,
-  formats,
-  disabled,
-  onFiles,
-}: {
-  kind: TrustUploadKind;
-  title: string;
-  description: string;
-  formats: string;
-  disabled: boolean;
-  onFiles: (files: File[]) => void;
-}) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-
-  return (
-    <div
-      className={[
-        // The advisory take on the bronze-rule dropzone: generous, calm, and
-        // impossible to mistake for its sibling — each zone leads with its own
-        // eyebrow + title and a plain-words description.
-        "relative flex flex-col items-center gap-3 rounded-sm border border-dashed px-6 py-10 text-center transition-colors",
-        isDragging
-          ? "border-accent-advisory bg-accent-advisory-soft/60"
-          : "border-accent-advisory/40 bg-surface/60 hover:border-accent-advisory/70 hover:bg-surface",
-      ].join(" ")}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDragging(true);
-      }}
-      onDragLeave={() => setIsDragging(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setIsDragging(false);
-        if (e.dataTransfer.files?.length) {
-          onFiles(Array.from(e.dataTransfer.files));
-        }
-      }}
-    >
-      <input
-        ref={inputRef}
-        type="file"
-        accept={kind === "document" ? "application/pdf" : "image/*,application/pdf"}
-        multiple
-        className="sr-only"
-        onChange={(e) => {
-          if (e.target.files?.length) {
-            onFiles(Array.from(e.target.files));
-            e.target.value = "";
-          }
-        }}
-      />
-      <p className="eyebrow text-accent-advisory">
-        {kind === "document" ? "The originals" : "The notebook"}
-      </p>
-      <p className="font-display text-xl text-foreground">{title}</p>
-      <p className="max-w-xs text-sm leading-relaxed text-foreground-muted">
-        {description}
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={disabled}
-        onClick={() => inputRef.current?.click()}
-      >
-        Choose Files
-      </Button>
-      <p className="text-sm text-foreground-subtle">{formats}</p>
     </div>
   );
 }
