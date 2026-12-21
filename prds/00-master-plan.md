@@ -86,7 +86,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [x] YouTube Brand channel + Google Cloud project (YouTube Data API, OAuth consent screen published to Production) → 41 s1
 - [x] Passkeys enabled in Supabase + RP ID `mathiesonfamily.app` confirmed (permanent) → 44 (done 2026-11-28; origins are `https://www.mathiesonfamily.app` and the apex. Localhost isn't allowed; 44 is verified on `www` after merge, see PRD 44)
 - [x] Supabase OAuth 2.1 server enabled → 43 s1a
-- [ ] `FINANCE_KEK` added to Vercel **Production only** → 42 s1
+- [x] `FINANCE_KEK` added to Vercel **Production only** → 42 s1 (done 2026-12-21)
 - [ ] Dad + Dan each enrolled an **authenticator app** (a passkey too if they like), **right after 44 merges** → 40 s4's migration. Enroll right away: whoever enrolls the first app on an account owns its strong status (decided on PR #69, 2026-11-29). **Dan done 2026-12-13; Dad pending (next week)**
 - [x] **44's prod walk recorded** in PRD 44 (Dan, on `www` after merge: enroll the app, add a passkey, record the decoded `aal`/`amr`, confirm an email-link session can't add a passkey or remove the app). If `amr` isn't `passkey`, a follow-up PR lands first → 40 s4, 42 s1 (done 2026-12-13: `amr` is `passkey` and all three attack checks were refused, see PRD 44)
 - [x] Supabase Auth security-notification emails switched on for an MFA factor being **enrolled** and **unenrolled** (Auth settings `mfa_factor_enrolled` / `mfa_factor_unenrolled`, under Authentication → Emails in the dashboard) → part of 44; a dashboard setting, so it can't ship in the PR (on 2026-12-13; the enrolled email arrived)
