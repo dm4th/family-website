@@ -1,0 +1,151 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+
+import { BriefingPanel, Eyebrow } from "@/components/shell";
+import { ConfirmButton } from "@/components/confirm-button";
+import { FormStatus } from "@/components/form-status";
+import { disconnectAgent } from "./actions";
+
+export type AgentRow = {
+  clientId: string;
+  name: string;
+  connectedAt: string;
+  lastUsedAt: string | null;
+};
+
+export type CallRow = {
+  id: string;
+  agent: string;
+  tool: string;
+  status: "ok" | "error" | "refused";
+  at: string;
+};
+
+const STATUS_LABEL: Record<CallRow["status"], string> = {
+  ok: "Done",
+  error: "Didn't work",
+  refused: "Not allowed",
+};
+
+/** Plain English for each tool, so the log reads as a list of things done. */
+const TOOL_LABEL: Record<string, string> = {
+  whoami: "Checked who it's signed in as",
+};
+
+function when(iso: string | null, withTime = false): string {
+  if (!iso) return "Not yet";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    ...(withTime ? { hour: "numeric", minute: "2-digit" } : {}),
+  });
+}
+
+export function ConnectedAgents({
+  agents,
+  recent,
+  agentsFailed,
+  activityFailed,
+}: {
+  agents: AgentRow[];
+  recent: CallRow[];
+  agentsFailed: boolean;
+  activityFailed: boolean;
+}) {
+  const router = useRouter();
+
+  return (
+    <div className="flex flex-col gap-8">
+      <BriefingPanel>
+        <Eyebrow>Agents</Eyebrow>
+        <FormStatus tone="error" className="mt-3">
+          {agentsFailed ? "We couldn't load your agents just now. Please refresh the page." : null}
+        </FormStatus>
+
+        {agents.length === 0 && !agentsFailed ? (
+          <p className="mt-4 text-base leading-relaxed text-foreground-muted">
+            No agents are connected. To connect one, add the Mathieson Family
+            connector in your agent app, then sign in here when it asks.
+          </p>
+        ) : null}
+
+        {agents.length > 0 ? (
+          <ul className="mt-4 divide-y divide-border">
+            {agents.map((agent) => (
+              <li
+                key={agent.clientId}
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex flex-col gap-1">
+                  <span className="text-base text-foreground">{agent.name}</span>
+                  <span className="text-sm text-foreground-muted" suppressHydrationWarning>
+                    Connected {when(agent.connectedAt)} · Last used{" "}
+                    {when(agent.lastUsedAt)}
+                  </span>
+                </div>
+                <ConfirmButton
+                  triggerVariant="outline"
+                  triggerSize="default"
+                  destructive
+                  title={`Disconnect ${agent.name}?`}
+                  description={`${agent.name} will be disconnected from the family site. Any access it already has ends within an hour. You can connect it again later from the agent app.`}
+                  confirmLabel="Disconnect"
+                  pendingLabel="Disconnecting…"
+                  successMessage={`${agent.name} is disconnected.`}
+                  errorTitle="Couldn't disconnect"
+                  onConfirm={async () => {
+                    const res = await disconnectAgent(agent.clientId);
+                    if (!res.ok) throw new Error(res.message);
+                    router.refresh();
+                  }}
+                >
+                  Disconnect
+                </ConfirmButton>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </BriefingPanel>
+
+      <BriefingPanel>
+        <Eyebrow>Recent activity</Eyebrow>
+        <FormStatus tone="error" className="mt-3">
+          {activityFailed ? "We couldn't load the activity list just now. Please refresh the page." : null}
+        </FormStatus>
+        {activityFailed ? null : recent.length === 0 ? (
+          <p className="mt-4 text-base leading-relaxed text-foreground-muted">
+            Nothing yet. Each time an agent does something as you through its
+            connection, it&rsquo;s listed here.
+          </p>
+        ) : (
+          <table className="mt-4 w-full text-left text-sm">
+            <thead className="text-foreground-subtle">
+              <tr>
+                <th scope="col" className="py-2 pr-4 font-normal">When</th>
+                <th scope="col" className="py-2 pr-4 font-normal">Agent</th>
+                <th scope="col" className="py-2 pr-4 font-normal">What it did</th>
+                <th scope="col" className="py-2 font-normal">Result</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border text-foreground">
+              {recent.map((call) => (
+                <tr key={call.id}>
+                  <td className="py-2 pr-4 whitespace-nowrap" suppressHydrationWarning>
+                    {when(call.at, true)}
+                  </td>
+                  <td className="py-2 pr-4">{call.agent}</td>
+                  <td className="py-2 pr-4">{TOOL_LABEL[call.tool] ?? call.tool}</td>
+                  <td className="py-2">{STATUS_LABEL[call.status]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </BriefingPanel>
+    </div>
+  );
+}

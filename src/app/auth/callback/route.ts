@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import {
+  CONSENT_RETURN_COOKIE,
+  consentReturnPath,
+} from "@/lib/auth/consent-return";
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
@@ -44,5 +48,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${origin}/deactivated`);
   }
 
-  return NextResponse.redirect(`${origin}${next.startsWith("/") ? next : "/"}`);
+  // Signing in on the way to an agent's consent page (PRD 43): go back there.
+  // An explicit ?next= wins; the cookie only ever holds a consent-page path.
+  const consentReturn = searchParams.has("next")
+    ? null
+    : consentReturnPath(request.cookies.get(CONSENT_RETURN_COOKIE)?.value);
+  const destination =
+    consentReturn ?? (next.startsWith("/") ? next : "/");
+  const response = NextResponse.redirect(`${origin}${destination}`);
+  if (request.cookies.has(CONSENT_RETURN_COOKIE)) {
+    response.cookies.delete(CONSENT_RETURN_COOKIE);
+  }
+  return response;
 }
