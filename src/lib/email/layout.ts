@@ -46,14 +46,16 @@ const CARD = "#fffdf8";
 const RULE = "#e7e1d6";
 const FOREST = "#2f4a3a";
 const BURGUNDY = "#7c322f";
+const TEAL = "#124a56";
 
 /** The site's three emotional zones, as far as email is concerned. */
-export type EmailMode = "family" | "operations";
+export type EmailMode = "family" | "operations" | "advisory";
 
-/** CTA fill per mode — burgundy for family matters, forest for logistics. */
+/** CTA fill per mode: burgundy for family, forest for logistics, teal for advisory. */
 const MODE_ACCENT: Record<EmailMode, string> = {
   family: BURGUNDY,
   operations: FOREST,
+  advisory: TEAL,
 };
 
 /** The footer the booking + feedback emails shipped with. */

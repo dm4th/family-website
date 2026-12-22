@@ -59,7 +59,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         name: "Sign-In Security",
         where: "top-right menu -> Sign-In Security",
         description:
-          "Two things live here. An authenticator app on your phone (the iPhone's built-in Passwords app works) is what opens the private areas of the site, such as the trust documents. A passkey lets you sign in with Face ID, your fingerprint or your screen lock, with no email link to wait for. Set up the app first; after that your passkey is all you need. If you lose a device, ask a family administrator to reset it for you.",
+          "Two things live here. An authenticator app on your phone (the iPhone's built-in Passwords app works) is what opens the private areas of the site, such as My Finances. A passkey lets you sign in with Face ID, your fingerprint or your screen lock, with no email link to wait for. Set up the app first; after that your passkey is all you need. If you lose a device, ask a family administrator to reset it for you.",
       },
       {
         name: "Your Profile",
@@ -153,8 +153,14 @@ export const HELP_SECTIONS: HelpSection[] = [
     eyebrow: "ADVISORY",
     title: "Stewardship",
     blurb:
-      "The family's financial and governance side. Not built yet; here's what's planned.",
+      "The family's financial and governance side. Some of it is still on the way.",
     features: [
+      {
+        name: "My Finances",
+        where: "Advisory -> My Finances",
+        description:
+          "A private place for your own estate plan, income, expenses and balance sheet. Only you can open it, plus anyone you choose to share with by name. Family administrators can't. You'll need an authenticator app first (see Sign-In Security above). You can stop sharing at any time, and see who opened what.",
+      },
       {
         name: "Documents & AI",
         status: "soon",

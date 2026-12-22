@@ -19,6 +19,10 @@ import type { NextConfig } from "next";
 // Resend is server-side only and needs no browser origin. Fonts are
 // self-hosted by next/font. If a future integration adds a browser-side
 // origin, extend the matching directive here and record it in PRD 28.
+//
+// /advisory/my-finances also gets its own stricter, already-enforced policy
+// from proxy.ts (PRD 42, src/lib/security/finance-csp.ts). When flipping the
+// flag below, check that page still sends the strict one.
 
 const CSP_REPORT_ONLY = true;
 

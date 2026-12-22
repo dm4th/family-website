@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Fraunces, Inter, JetBrains_Mono } from "next/font/google";
+import { headers } from "next/headers";
 
+import { FinanceDocumentBoundary } from "@/components/finance-document-boundary";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -32,11 +34,13 @@ export const metadata: Metadata = {
   description: "Private portal for the Mathieson family.",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Set by proxy.ts on My Finances only; the theme script needs it there.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html
       lang="en"
@@ -44,7 +48,8 @@ export default function RootLayout({
       className={`${inter.variable} ${fraunces.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-background text-foreground">
-        <ThemeProvider>{children}</ThemeProvider>
+        <FinanceDocumentBoundary />
+        <ThemeProvider nonce={nonce}>{children}</ThemeProvider>
       </body>
     </html>
   );
