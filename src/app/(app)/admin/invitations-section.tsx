@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmIdentity } from "@/components/auth/confirm-identity";
 import { ConfirmButton } from "@/components/confirm-button";
 import { FormStatus } from "@/components/form-status";
 import { Eyebrow } from "@/components/shell";
@@ -36,12 +37,15 @@ export function InvitationsSection({
   invitations,
   properties,
   isAdmin = false,
+  currentUserId,
   listTitle = "All invitations",
 }: {
   invitations: InvitationRow[];
   properties: InvitePropertyOption[];
   /** Admins may also invite a new admin, and (on /admin) see everyone's invites. */
   isAdmin?: boolean;
+  /** The signed-in member, for the check before inviting an administrator. */
+  currentUserId: string;
   /** Heading over the list. "All invitations" on /admin; "Invitations you've sent" on /invite. */
   listTitle?: string;
 }) {
@@ -50,6 +54,13 @@ export function InvitationsSection({
     initial,
   );
   const [role, setRole] = useState("member");
+  // The refused invitation already confirmed for, so the panel closes once.
+  const [confirmedFor, setConfirmedFor] =
+    useState<InvitationActionState | null>(null);
+  const needsStepUp =
+    state.status === "error" &&
+    state.needsStrong === true &&
+    state !== confirmedFor;
 
   return (
     <div className="flex flex-col gap-6">
@@ -195,11 +206,20 @@ export function InvitationsSection({
             ? state.emailed
               ? `Invitation sent to ${state.email}. They'll get an email explaining how to join, and they need to sign in with that same address.`
               : `Invitation created for ${state.email}, but the email couldn't be sent. Use "Email Sign-In Link" below, or send them the site address yourself and tell them to sign in with that exact email.`
-            : state.status === "error"
+            : state.status === "error" && state !== confirmedFor
               ? state.message
               : null}
         </FormStatus>
       </form>
+
+      {needsStepUp && (
+        <div className="border-t border-border pt-5">
+          <ConfirmIdentity
+            userId={currentUserId}
+            onConfirmed={() => setConfirmedFor(state)}
+          />
+        </div>
+      )}
 
       <div className="flex flex-col gap-3">
         <Eyebrow>{listTitle}</Eyebrow>

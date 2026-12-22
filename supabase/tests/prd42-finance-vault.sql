@@ -48,7 +48,7 @@ begin
       'aal', case when p_kind in ('totp', 'agent') then 'aal2' else 'aal1' end,
       'amr', jsonb_build_array(jsonb_build_object('method',
         case p_kind when 'email' then 'magiclink' when 'passkey' then 'passkey' else 'totp' end,
-        'timestamp', 1)))
+        'timestamp', extract(epoch from now())::bigint + 60)))
     || case when p_kind = 'agent'
             then jsonb_build_object('client_id', 'some-agent') else '{}'::jsonb end
   )::text, true);
@@ -164,6 +164,8 @@ select pg_temp.t('an agent token for the owner sees nothing', pg_temp.sees() = '
 reset role;
 insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, updated_at)
   values (gen_random_uuid(), '42000000-0000-0000-0000-000000000001', 'totp', 'verified', now(), now());
+insert into public.security_events (user_id, actor_id, event)
+  values ('42000000-0000-0000-0000-000000000001', '42000000-0000-0000-0000-000000000001', 'authenticator_confirmed');
 select pg_temp.be(1, 'passkey');
 select pg_temp.t('owner with a passkey AND an app sees their vault', pg_temp.sees() = '2|0|4|1|2');
 

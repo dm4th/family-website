@@ -61,9 +61,10 @@ function onboardingGap(row: MemberRow): string | null {
 }
 
 /**
- * Where the signed-in admin's own session stands for a sign-in reset (PRD 44):
- * strong and ready, has an authenticator app but needs to confirm, or has no
- * app yet. The database enforces it; this only shapes the prompt.
+ * Where the signed-in admin's own session stands for a sign-in reset or a
+ * change to who is an administrator (PRD 44): strong and ready, has an
+ * authenticator app but needs to confirm, or has no app yet. The database
+ * enforces it; this only shapes the prompt.
  */
 export type ResetAccess = "ready" | "confirm" | "setup";
 
@@ -114,6 +115,20 @@ function MemberRowEditor({
   const [showStepUp, setShowStepUp] = useState(false);
   const roleAction = changeMemberRole.bind(null, row.id);
   const [state, formAction, isPending] = useActionState(roleAction, initial);
+  // The refused role change this row has already confirmed for, so the panel
+  // closes once and opens again only if a later save is refused.
+  const [confirmedFor, setConfirmedFor] = useState<MemberActionState | null>(
+    null,
+  );
+  const roleNeedsStepUp =
+    state.status === "error" &&
+    state.needsStrong === true &&
+    state !== confirmedFor;
+  const stepUpOpen = !isSelf && (showStepUp || roleNeedsStepUp);
+  const reactivateNeedsStepUp =
+    row.role === "admin" &&
+    row.deactivated_at !== null &&
+    resetAccess !== "ready";
   const name = row.full_name ?? row.email;
   const gap = onboardingGap(row);
   const strongSummary = strongSignInSummary(row);
@@ -204,55 +219,73 @@ function MemberRowEditor({
         </Button>
       )}
 
-      <ConfirmButton
-        triggerVariant={row.deactivated_at ? "outline" : "ghost"}
-        triggerSize="sm"
-        triggerClassName={
-          row.deactivated_at ? undefined : "text-destructive hover:text-destructive"
-        }
-        disabled={isSelf}
-        title={row.deactivated_at ? "Reactivate this member?" : "Deactivate this member?"}
-        description={
-          row.deactivated_at
-            ? `${name} will appear in the directory again and regain access to the site.`
-            : `${name} won't appear in the directory and will lose access to the site until reactivated.`
-        }
-        confirmLabel={row.deactivated_at ? "Reactivate" : "Deactivate"}
-        pendingLabel={row.deactivated_at ? "Reactivating…" : "Deactivating…"}
-        destructive={!row.deactivated_at}
-        successMessage={
-          row.deactivated_at ? "Member reactivated." : "Member deactivated."
-        }
-        errorTitle="Couldn't update this member"
-        onConfirm={async () => {
-          await setMemberActivation(row.id, !row.deactivated_at);
-          router.refresh();
-        }}
-      >
-        {row.deactivated_at ? "Reactivate" : "Deactivate"}
-      </ConfirmButton>
+      {reactivateNeedsStepUp ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={isSelf}
+          aria-expanded={stepUpOpen}
+          onClick={() => setShowStepUp((v) => !v)}
+        >
+          Reactivate
+        </Button>
+      ) : (
+        <ConfirmButton
+          triggerVariant={row.deactivated_at ? "outline" : "ghost"}
+          triggerSize="sm"
+          triggerClassName={
+            row.deactivated_at ? undefined : "text-destructive hover:text-destructive"
+          }
+          disabled={isSelf}
+          title={row.deactivated_at ? "Reactivate this member?" : "Deactivate this member?"}
+          description={
+            row.deactivated_at
+              ? `${name} will appear in the directory again and regain access to the site.`
+              : `${name} won't appear in the directory and will lose access to the site until reactivated.`
+          }
+          confirmLabel={row.deactivated_at ? "Reactivate" : "Deactivate"}
+          pendingLabel={row.deactivated_at ? "Reactivating…" : "Deactivating…"}
+          destructive={!row.deactivated_at}
+          successMessage={
+            row.deactivated_at ? "Member reactivated." : "Member deactivated."
+          }
+          errorTitle="Couldn't update this member"
+          onConfirm={async () => {
+            await setMemberActivation(row.id, !row.deactivated_at);
+            router.refresh();
+          }}
+        >
+          {row.deactivated_at ? "Reactivate" : "Deactivate"}
+        </ConfirmButton>
+      )}
 
       <FormStatus tone="error" className="basis-full text-xs">
-        {state.status === "error" ? state.message : null}
+        {state.status === "error" && state !== confirmedFor
+          ? state.message
+          : null}
       </FormStatus>
 
-      {showStepUp && !isSelf && resetAccess === "confirm" && (
+      {stepUpOpen && resetAccess === "confirm" && (
         <div className="basis-full border-t border-border pt-4">
           <p className="mb-3 text-sm text-foreground-subtle">
-            Resetting a member&apos;s sign-in security needs a fresh check that
-            it&apos;s really you. Confirm below, then choose Reset Sign-In
-            again.
+            Resetting a member&apos;s sign-in security, or changing who is an
+            administrator, needs a check that it&apos;s really you. Confirm
+            below, then try again.
           </p>
           <ConfirmIdentity
             userId={currentUserId}
-            onConfirmed={() => setShowStepUp(false)}
+            onConfirmed={() => {
+              setShowStepUp(false);
+              setConfirmedFor(state);
+            }}
           />
         </div>
       )}
-      {showStepUp && !isSelf && resetAccess === "setup" && (
+      {stepUpOpen && resetAccess === "setup" && (
         <p className="basis-full border-t border-border pt-4 text-sm text-foreground-subtle">
           Only an administrator with their own authenticator app can reset a
-          member&apos;s sign-in security.{" "}
+          member&apos;s sign-in security or change who is an administrator.{" "}
           <Link
             href="/account/security"
             className="text-foreground underline underline-offset-4"

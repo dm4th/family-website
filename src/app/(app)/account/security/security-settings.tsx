@@ -54,6 +54,9 @@ export function SecuritySettings({
   const [passkeys, setPasskeys] = useState<Passkey[]>([]);
   const [passkeysAvailable, setPasskeysAvailable] = useState(true);
   const [authenticatorId, setAuthenticatorId] = useState<string | null>(null);
+  // False when the app exists but its first recovery codes were never made:
+  // passkeys don't open the private areas until they are (PRD 44).
+  const [passkeysCount, setPasskeysCount] = useState(true);
   const [isAal2, setIsAal2] = useState(false);
   const [codesLeft, setCodesLeft] = useState<number | null>(null);
 
@@ -69,12 +72,14 @@ export function SecuritySettings({
   const [freshCodes, setFreshCodes] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
-    const [list, factors, aal, remaining] = await Promise.all([
+    const [list, factors, aal, remaining, trusted] = await Promise.all([
       supabase.auth.passkey.list(),
       supabase.auth.mfa.listFactors(),
       supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
       supabase.rpc("recovery_codes_remaining"),
+      supabase.rpc("passkey_trusted_since"),
     ]);
+    setPasskeysCount(trusted.error !== null || trusted.data !== null);
     setPasskeysAvailable(!list.error);
     setPasskeys(list.data ?? []);
     setAuthenticatorId(factors.data?.totp?.[0]?.id ?? null);
@@ -346,8 +351,9 @@ export function SecuritySettings({
             <p className="text-sm leading-relaxed text-foreground-muted">
               Once it&rsquo;s set up, nobody can add a passkey or change these
               settings with only your email. They would need a code from your
-              phone as well. And from then on, a passkey (Face ID or your
-              fingerprint) is all you need day to day.
+              phone as well. Any passkeys you added before are removed when you
+              set this up, so add yours again afterwards. From then on, a
+              passkey (Face ID or your fingerprint) is all you need day to day.
             </p>
           </header>
 
@@ -534,9 +540,11 @@ export function SecuritySettings({
               one on each device you use.
             </p>
             <p className="text-sm leading-relaxed text-foreground-muted">
-              {authenticatorId
-                ? "Because your authenticator app is set up, signing in with a passkey also opens the private areas."
-                : "A passkey alone doesn't open the private areas, because anyone who got into your email could add one of their own. Set up the authenticator app above first, and after that your passkey is all you need."}
+              {authenticatorId && !passkeysCount
+                ? "To let passkeys open the private areas, make new recovery codes above. That removes any passkeys listed here, and you can add yours again straight after. Until then, use a code from your authenticator app."
+                : authenticatorId
+                  ? "Because your authenticator app is set up, signing in with a passkey also opens the private areas."
+                  : "A passkey alone doesn't open the private areas, because anyone who got into your email could add one of their own. Set up the authenticator app above first, and after that your passkey is all you need."}
             </p>
           </header>
 
