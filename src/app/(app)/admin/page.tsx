@@ -147,6 +147,7 @@ export default async function AdminPage() {
               .filter((p) => p.status !== "inactive")
               .map((p) => ({ id: p.id, name: p.name }))}
             isAdmin
+            currentUserId={user.id}
           />
         </Section>
       </BriefingPanel>

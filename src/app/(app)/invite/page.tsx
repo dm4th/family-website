@@ -63,6 +63,7 @@ export default async function InvitePage() {
             .filter((p) => p.status !== "inactive")
             .map((p) => ({ id: p.id, name: p.name }))}
           isAdmin={viewer.isAdmin}
+          currentUserId={viewer.userId}
           listTitle="Invitations you've sent"
         />
       </SalonPanel>

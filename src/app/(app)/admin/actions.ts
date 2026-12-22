@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import { isStrongSession } from "@/lib/auth/strong-session-server";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/email/resend";
 import { invitationEmail } from "@/lib/email/invitation-email";
@@ -87,7 +88,20 @@ function getOrigin(headerList: Awaited<ReturnType<typeof headers>>) {
 export type MemberActionState =
   | { status: "idle" }
   | { status: "saved" }
-  | { status: "error"; message: string };
+  | {
+      status: "error";
+      message: string;
+      /** The change needs "Confirm it's you" first (PRD 44). */
+      needsStrong?: boolean;
+    };
+
+/**
+ * Changes to who is an administrator need a strong session (PRD 44). The
+ * database refuses them otherwise; this recognises that refusal.
+ */
+function isConfirmFirst(error: { code?: string; message: string }): boolean {
+  return error.code === "42501" && error.message.startsWith("Confirm it");
+}
 
 export async function changeMemberRole(
   profileId: string,
@@ -104,7 +118,16 @@ export async function changeMemberRole(
       .from("profiles")
       .update({ role })
       .eq("id", profileId);
-    if (error) return { status: "error", message: error.message };
+    if (error) {
+      if (isConfirmFirst(error)) {
+        return {
+          status: "error",
+          message: "Confirm it's you first, then save the role again.",
+          needsStrong: true,
+        };
+      }
+      return { status: "error", message: error.message };
+    }
     revalidatePath("/admin");
     revalidatePath("/family");
     revalidatePath(`/family/${profileId}`);
@@ -257,7 +280,7 @@ export type InvitationActionState =
       emailed: boolean;
     }
   | { status: "sent"; email: string }
-  | { status: "error"; message: string };
+  | { status: "error"; message: string; needsStrong?: boolean };
 
 /** Allowed kinship answers, mirroring the DB check constraint (PRD 39). */
 const INVITE_RELATIONS: readonly InviteRelation[] = [
@@ -356,6 +379,15 @@ export async function createInvitation(
         return {
           status: "error",
           message: "Only an admin can invite a new admin.",
+        };
+      }
+      // Also mirrors the RLS check: an admin invitation needs a strong session.
+      if (!(await isStrongSession())) {
+        return {
+          status: "error",
+          message:
+            "Inviting an administrator needs a check that it's really you. Confirm below, then create the invitation again.",
+          needsStrong: true,
         };
       }
     }

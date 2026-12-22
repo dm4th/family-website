@@ -1230,7 +1230,8 @@ export type SecurityEventKind =
   | "admin_reset"
   | "recovery_reset"
   | "recovery_code_failed"
-  | "recovery_codes_generated";
+  | "recovery_codes_generated"
+  | "authenticator_confirmed";
 
 export const securityEvents = pgTable(
   "security_events",

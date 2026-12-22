@@ -1,10 +1,12 @@
 -- PRD 44 verification: run as postgres against a Supabase DB that has had
--- 20261129000002_strong_session.sql applied.
+-- 20261129000002_strong_session.sql and its follow-up
+-- 20261222000001_strong_session_followup.sql applied (the follow-up has its own
+-- suite, prd44-followup.sql).
 --
 -- What this proves:
 --   * is_strong_session() is true ONLY for an authenticator-verified (aal2)
 --     session, or a passkey session on an account that has a VERIFIED
---     authenticator app (both `amr` shapes). A passkey with no app, or with an
+--     authenticator app that has been confirmed. A passkey with no app, or with an
 --     app that was enrolled but never verified, is false. So is an email-link
 --     session, an anonymous session, an OAuth agent token (even one carrying
 --     aal2 or a passkey method), and a token with no `iat`
@@ -58,7 +60,7 @@ select extract(epoch from now())::bigint - 600 as iat_past,
 \set email_link  '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","session_id":"5e551044-0000-0000-0000-00000000000a","iat":' :iat_past ',"amr":[{"method":"otp","timestamp":1}]}'
 \set totp        '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","session_id":"5e551044-0000-0000-0000-00000000000a","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":2},{"method":"otp","timestamp":1}]}'
 \set totp_new    '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_future ',"amr":[{"method":"totp","timestamp":2}]}'
-\set passkey     '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"passkey","timestamp":1}]}'
+\set passkey     '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"passkey","timestamp":' :iat_future '}]}'
 \set passkey_str '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":["passkey"]}'
 \set agent_aal2  '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","client_id":"11111111-1111-1111-1111-111111111111","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
 \set agent_amr   '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"oauth_provider/authorization_code","timestamp":2},{"method":"passkey","timestamp":1}]}'
@@ -66,10 +68,10 @@ select extract(epoch from now())::bigint - 600 as iat_past,
 \set no_iat      '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","amr":[{"method":"totp","timestamp":1}]}'
 \set bad_amr     '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":"passkey"}'
 \set b_email     '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"otp","timestamp":1}]}'
-\set passkey_new '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":3}]}'
-\set b_passkey_new '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":3}]}'
+\set passkey_new '{"sub":"aaaaaaaa-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":' :iat_future '}]}'
+\set b_passkey_new '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"passkey","timestamp":' :iat_future '}]}'
 \set b_totp      '{"sub":"bbbbbbbb-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
-\set adm_passkey '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"passkey","timestamp":1}]}'
+\set adm_passkey '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_past ',"amr":[{"method":"passkey","timestamp":' :iat_future '}]}'
 \set adm_email   '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal1","iat":' :iat_future ',"amr":[{"method":"otp","timestamp":1}]}'
 \set adm_totp    '{"sub":"cccccccc-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
 \set adm2_totp   '{"sub":"eeeeeeee-0000-0000-0000-000000000044","role":"authenticated","aal":"aal2","iat":' :iat_past ',"amr":[{"method":"totp","timestamp":1}]}'
@@ -96,12 +98,13 @@ commit;
 begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey', true) \g /dev/null
 select public.is_strong_session(), public.has_verified_authenticator(); rollback;
 
-\echo '=== T3b passkey sign-in, app now verified, amr as objects: EXPECT t'
+\echo '=== T3b passkey sign-in, app now verified and confirmed: EXPECT t'
 update auth.mfa_factors set status = 'verified' where id = 'fac70044-0000-0000-0000-00000000000a';
+insert into public.security_events (user_id, actor_id, event) values (:A, :A, 'authenticator_confirmed');
 begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
-\echo '=== T4 passkey sign-in with verified app, amr as strings: EXPECT t'
+\echo '=== T4 passkey sign-in with verified app, amr as strings (no timestamp): EXPECT f'
 begin; set local role authenticated; select set_config('request.jwt.claims', :'passkey_str', true) \g /dev/null
 select public.is_strong_session(); rollback;
 
@@ -244,6 +247,8 @@ insert into auth.mfa_factors (id, user_id, factor_type, status, created_at, upda
   (gen_random_uuid(), :ADM, 'totp', 'verified', now(), now());
 insert into auth.sessions (id, user_id, created_at, updated_at)
   values (gen_random_uuid(), :B, now(), now());
+insert into public.security_events (user_id, actor_id, event) values
+  (:B, :B, 'authenticator_confirmed'), (:ADM, :ADM, 'authenticator_confirmed');
 commit;
 
 \echo '=== T27 a member cannot reset anyone (even themselves): EXPECT ERROR 42501 twice'

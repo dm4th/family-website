@@ -115,6 +115,14 @@ Dan chose **option 1, plus the enrollment email**:
 - **Guests** can reach `/account/*` (added to the guest allow-list in the middleware), since passkeys are offered to everyone.
 - **Enrolling an authenticator app signs out the member's other devices.** That is Supabase's behavior (it deletes the user's sessions below `aal2`), and the setup screen says so.
 
+### Follow-up (2026-12-22)
+
+Migration `20261222000001_strong_session_followup.sql`, suite `supabase/tests/prd44-followup.sql`.
+
+- **Changing who is an administrator needs a strong session**, the same bar as Reset Sign-In: giving or removing the admin role, reactivating an administrator, and creating or editing an admin invitation. Member and guest changes, deactivating anyone, and revoking an invitation work from an ordinary session. An admin with no authenticator app can't make these changes until they set one up.
+- **Passkeys count from when the authenticator app is confirmed.** That is when its first recovery codes are made, right after setup. Passkeys added before then are removed at that point and can be added again straight away. The same happens for a replacement app. This refines "strong only when the account also has a verified app" above.
+- **Accounts already set up** carry over if all their passkeys were added after their first codes. Otherwise Sign-In Security asks them to make new recovery codes; a code from the app keeps working meanwhile.
+
 ### Key files
 
 ```
