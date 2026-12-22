@@ -237,7 +237,7 @@ Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparat
 
 ### Not verified yet (Dan)
 
-1. **Claude Security plugin scan.** This slice requires it, and the build session didn't have the plugin.
+1. ✅ **Claude Security plugin scan.** Done 2026-12-21: a high-effort scan of this slice's changes at `91deffb` (PR #75), report complete and verified.
 2. Apply the migration to prod, then run the negative suite there.
 3. Save a copy of `FINANCE_KEK` in a password manager, and confirm it is base64 or hex for 32 bytes. Opening the page on prod confirms the format.
 4. Walk it on `www` with a **non-sensitive** document: a passkey unlock, iPhone Safari (open a PDF, a photo and a spreadsheet), and the new-browser and share emails arriving. Passkeys and Safari couldn't be tested in the build session.
