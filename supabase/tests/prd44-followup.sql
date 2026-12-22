@@ -90,6 +90,38 @@ begin
   perform t44.expect('a strong MEMBER still cannot change roles', t44.run(t44.token(3, 'totp'), format(role_sql, 'admin', t44.uid(3))), '42501');
 end $$;
 
+\echo '--- profile id and deletion'
+-- 9 = member, 10 = admin, 11 = member, 12 = admin: no linked records anywhere.
+-- 20 and 21 have a sign-in account but no profile.
+begin;
+set local session_replication_role = replica;
+insert into auth.users (id, email)
+  select t44.uid(n), 'u' || n || '@t44.test' from unnest(array[9, 10, 11, 12, 20, 21]) n;
+insert into public.profiles (id, email, full_name, role)
+  select t44.uid(n), 'u' || n || '@t44.test', 'U' || n,
+         case when n in (10, 12) then 'admin' else 'member' end
+    from unnest(array[9, 10, 11, 12]) n;
+commit;
+do $$
+declare
+  weak text := t44.token(1, 'otp'); strong text := t44.token(1, 'totp');
+  id_sql text := 'update public.profiles set id = %L where id = %L';
+  del_sql text := 'delete from public.profiles where id = %L';
+  n int;
+begin
+  perform t44.expect('email-link admin cannot change an admin''s id', t44.run(weak, format(id_sql, t44.uid(20), t44.uid(10))), '42501');
+  perform t44.expect('nor a member''s', t44.run(weak, format(id_sql, t44.uid(21), t44.uid(9))), '42501');
+  perform t44.expect('a strong admin cannot either', t44.run(strong, format(id_sql, t44.uid(20), t44.uid(10))), '42501');
+  perform t44.expect('a member cannot change their own', t44.run(t44.token(9, 'otp'), format(id_sql, t44.uid(21), t44.uid(9))), '42501');
+  perform t44.expect('email-link admin cannot delete an admin', t44.run(weak, format(del_sql, t44.uid(10))), 'no rows');
+  perform t44.expect('email-link admin can still delete a member', t44.run(weak, format(del_sql, t44.uid(9))), 'ok');
+  perform t44.expect('strong admin can delete an admin', t44.run(strong, format(del_sql, t44.uid(10))), 'ok');
+  perform t44.expect('a strong member cannot delete anyone', t44.run(t44.token(3, 'totp'), format(del_sql, t44.uid(11))), 'no rows');
+  delete from auth.users where id in (t44.uid(11), t44.uid(12));
+  select count(*) into n from public.profiles where id in (t44.uid(11), t44.uid(12));
+  perform t44.expect('deleting the sign-in account still removes the profile', n::text, '0');
+end $$;
+
 \echo '--- invitations'
 do $$
 declare
@@ -177,12 +209,12 @@ end $$;
 begin;
 set local session_replication_role = replica;
 delete from public.invitations where email like '%@t44.test';
-delete from public.security_events where user_id in (select t44.uid(n) from generate_series(1, 8) n);
-delete from public.strong_session_recovery_codes where user_id in (select t44.uid(n) from generate_series(1, 8) n);
-delete from auth.webauthn_credentials where user_id in (select t44.uid(n) from generate_series(1, 8) n);
-delete from auth.mfa_factors where user_id in (select t44.uid(n) from generate_series(1, 8) n);
-delete from public.profiles where id in (select t44.uid(n) from generate_series(1, 8) n);
-delete from auth.users where id in (select t44.uid(n) from generate_series(1, 8) n);
+delete from public.security_events where user_id in (select t44.uid(n) from generate_series(1, 21) n);
+delete from public.strong_session_recovery_codes where user_id in (select t44.uid(n) from generate_series(1, 21) n);
+delete from auth.webauthn_credentials where user_id in (select t44.uid(n) from generate_series(1, 21) n);
+delete from auth.mfa_factors where user_id in (select t44.uid(n) from generate_series(1, 21) n);
+delete from public.profiles where id in (select t44.uid(n) from generate_series(1, 21) n);
+delete from auth.users where id in (select t44.uid(n) from generate_series(1, 21) n);
 commit;
 select 'failures: ' || count(*) from t44.fails;
 set client_min_messages = warning;

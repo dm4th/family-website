@@ -81,6 +81,20 @@ export async function confirmWithPasskey(
       message: "That passkey belongs to a different account.",
     };
   }
+  // A passkey sign-in can succeed and still not count, if the authenticator
+  // app was never confirmed (PRD 44 follow-up). Ask the database, and say so.
+  const { data: strong, error: strongError } =
+    await supabase.rpc("is_strong_session");
+  if (strongError) {
+    return { ok: false, message: strongSignInErrorMessage(strongError) };
+  }
+  if (strong !== true) {
+    return {
+      ok: false,
+      message:
+        "Your passkey worked, but it can't open this area yet. Enter a code from your authenticator app instead. Then, under Sign-In Security, make new recovery codes and add your passkey again.",
+    };
+  }
   return { ok: true };
 }
 

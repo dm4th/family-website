@@ -1,8 +1,9 @@
 -- Family Trust Portal: strong sign-in, follow-up to PRD 44
 --
 -- 1. Admin access is changed only from a strong session: giving or removing
---    the admin role, reactivating an administrator, and creating (or editing)
---    an admin invitation. Same bar admin_reset_strong_signin() already sets.
+--    the admin role, reactivating an administrator, deleting an administrator's
+--    profile, and creating (or editing) an admin invitation. Same bar
+--    admin_reset_strong_signin() already sets. A profile's id is fixed.
 --    Member and guest changes, deactivating, and revoking an invitation are
 --    unchanged.
 -- 2. Passkeys count toward a strong session only from the moment the account's
@@ -230,6 +231,12 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- A profile belongs to one sign-in account for good. Nothing in the app
+  -- changes the id, so no signed-in session may, however strong.
+  if new.id is distinct from old.id and (select auth.uid()) is not null then
+    raise exception 'A profile id cannot be changed' using errcode = '42501';
+  end if;
+
   if not public.is_admin() then
     if new.role is distinct from old.role then
       raise exception 'Only admins can change role'
@@ -253,6 +260,12 @@ end;
 $$;
 
 revoke all on function public.guard_profile_privileged_columns() from public;
+
+-- Narrows "profiles: admin delete". A policy rather than a trigger, so deleting
+-- the auth.users row still cascades (foreign-key actions are not subject to RLS).
+create policy "profiles: delete admin needs strong session" on public.profiles
+  as restrictive for delete to authenticated
+  using (role <> 'admin' or (select public.is_strong_session()));
 
 drop policy if exists "invitations: member insert own" on public.invitations;
 create policy "invitations: member insert own"
