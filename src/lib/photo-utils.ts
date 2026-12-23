@@ -4,6 +4,8 @@
 
 export const PHOTOS_BUCKET = "photos";
 
+// The `photos` bucket enforces this list and MAX_PHOTO_BYTES too
+// (20261223000001_access_rules.sql). Change them together.
 export const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -37,6 +39,9 @@ export const THUMB_QUALITY = 0.72;
  * signing helper can derive it without a DB column. The thumb is best-effort:
  * if it's missing (old uploads, HEIC/GIF, Google imports), callers fall back to
  * the full object, so a thumb path that 404s is never fatal.
+ *
+ * photo_thumb_path() in 20261223000001_access_rules.sql is the SQL twin: guests
+ * read a thumbnail through it. Change them together.
  */
 export function thumbPathFor(storagePath: string): string {
   const slash = storagePath.lastIndexOf("/");
@@ -88,6 +93,26 @@ function inferExtension(originalName: string): string {
   const ext = originalName.slice(dot).toLowerCase();
   if (/^\.(jpg|jpeg|png|webp|gif|heic|heif)$/.test(ext)) return ext;
   return "";
+}
+
+// Extension → MIME for the formats we accept. The keys match inferExtension().
+const EXTENSION_TO_MIME: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
+};
+
+/**
+ * The image type a file name implies, or null when it isn't one we accept.
+ * For files that arrive without a type: entries from a zip, and HEIC photos on
+ * systems that don't know the format.
+ */
+export function mimeFromFileName(name: string): string | null {
+  return EXTENSION_TO_MIME[inferExtension(name)] ?? null;
 }
 
 export function isAllowedMime(mime: string): boolean {

@@ -118,9 +118,8 @@ async function saveContactBasics(
 }
 
 /**
- * Rotate the caller's calendar-feed token, invalidating any previously shared
- * subscription URL. The RLS "profiles: self update" policy permits this; the
- * privileged-column guard only blocks role / deactivated_at, not ics_token.
+ * Replace the caller's calendar link, so any previously shared subscription URL
+ * stops working. reset_my_calendar_token() only ever acts on the caller's own.
  */
 export async function resetIcsToken(): Promise<void> {
   const supabase = await createClient();
@@ -132,10 +131,7 @@ export async function resetIcsToken(): Promise<void> {
     throw new Error("Not signed in");
   }
 
-  const { error } = await supabase
-    .from("profiles")
-    .update({ ics_token: crypto.randomUUID() })
-    .eq("id", user.id);
+  const { error } = await supabase.rpc("reset_my_calendar_token");
   if (error) {
     throw new Error(error.message);
   }

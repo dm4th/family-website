@@ -49,13 +49,9 @@ export default async function UnifiedCalendarPage() {
     .order("name", { ascending: true });
 
   // "me" feed: every approved booking the viewer holds, across all properties.
-  const { data: me } = await supabase
-    .from("profiles")
-    .select("ics_token")
-    .eq("id", user.id)
-    .single();
-  const feedLinks = me?.ics_token
-    ? buildIcsFeedLinks(await getSiteOrigin(), "me", me.ics_token)
+  const { data: feedToken } = await supabase.rpc("my_calendar_token");
+  const feedLinks = feedToken
+    ? buildIcsFeedLinks(await getSiteOrigin(), "me", feedToken as string)
     : null;
 
   const propertyList = properties ?? [];

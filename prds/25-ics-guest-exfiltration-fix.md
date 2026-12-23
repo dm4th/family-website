@@ -81,6 +81,14 @@ src/app/api/ics/[scope]/route.ts                          # (optional) Cache-Con
 - **Live-verified on `www.mathiesonfamily.app`** (reviewer): member feed `/api/ics/me` + `/all` return 200 valid VCALENDAR; junk + malformed tokens → 401. Guest-collapse + deactivation branches corroborated by PRD 26's live test (a deactivated user can't read its own `ics_token`, and it's rotated on deactivate). Note: prod has zero approved bookings, so an event-count A/B can't distinguish scopes — this is a data condition, not a gap in the fix.
 - PRD 26 rotates `ics_token` on deactivate, so a deactivated token is dead by rotation *and* by this function's check (defense in depth).
 
+### Calendar links (2026-12-23)
+
+`20261223000001_access_rules.sql`; checks in `supabase/tests/access-rules.sql`.
+
+- A person reads their own link with `my_calendar_token()` and resets it with `reset_my_calendar_token()`. Both work for an active person's own sign-in, and not for a connected agent.
+- A database trigger resets the link when someone is deactivated.
+- The two feed functions stay callable without a sign-in, because calendar apps fetch them that way. Existing subscriptions keep working.
+
 ## Reviewer sign-off (I check these)
 - [ ] Function still `security definer` + `set search_path = ''` + `revoke all` / explicit `grant to anon, authenticated`.
 - [ ] Guest branch cannot return a non-guest's `guest_name`/`guest_email` under ANY `p_scope`.

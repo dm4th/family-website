@@ -10,6 +10,7 @@ import {
   PHOTOS_BUCKET,
   MAX_PHOTO_BYTES,
   generatePhotoPath,
+  mimeFromFileName,
   thumbPathFor,
 } from "@/lib/photo-utils";
 import { prepareImageForUpload } from "@/lib/image-resize";
@@ -18,24 +19,6 @@ import { PeoplePicker } from "@/components/authoring/people-picker";
 import { tagPhotosWithPeople } from "../actions";
 
 const MAX_MB = Math.round(MAX_PHOTO_BYTES / 1024 / 1024);
-
-// Extension → MIME for entries pulled out of the zip (zip metadata has no MIME).
-// Only these are treated as photos; everything else in the archive is skipped.
-const EXT_TO_MIME: Record<string, string> = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  gif: "image/gif",
-  heic: "image/heic",
-  heif: "image/heif",
-};
-
-function inferMime(name: string): string | null {
-  const dot = name.lastIndexOf(".");
-  if (dot < 0) return null;
-  return EXT_TO_MIME[name.slice(dot + 1).toLowerCase()] ?? null;
-}
 
 function baseName(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -91,7 +74,7 @@ export function ZipUpload({ albumId }: { albumId: string }) {
         const bn = baseName(e.name);
         // Skip macOS resource forks, dotfiles, and non-image entries.
         if (e.name.startsWith("__MACOSX/") || bn.startsWith(".")) return false;
-        return inferMime(bn) !== null;
+        return mimeFromFileName(bn) !== null;
       });
       entries = [];
       for (const e of raw) {
@@ -151,7 +134,8 @@ export function ZipUpload({ albumId }: { albumId: string }) {
           failures.push({ name, reason: `larger than ${MAX_MB}MB` });
           continue;
         }
-        const mime = inferMime(name);
+        // Zip metadata carries no type, so it comes from the file name.
+        const mime = mimeFromFileName(name);
         if (!mime) {
           failures.push({ name, reason: "not an image" });
           continue;
