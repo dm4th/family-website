@@ -49,8 +49,6 @@ export const profiles = pgTable(
     relationshipNotes: text("relationship_notes"),
     phone: text("phone"),
     bio: text("bio"),
-    // Rotatable secret that authorizes cookieless ICS calendar-feed reads.
-    icsToken: uuid("ics_token").notNull().default(sql`gen_random_uuid()`),
     // First-login welcome panel: null = not yet welcomed (show it).
     onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
     deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
@@ -63,6 +61,18 @@ export const profiles = pgTable(
   },
   (table) => [index("profiles_branch_gen_idx").on(table.familyBranch, table.generation)],
 );
+
+// Each person's calendar-link token. Closed to every caller: read and reset
+// through my_calendar_token() / reset_my_calendar_token().
+export const calendarLinks = pgTable("calendar_links", {
+  profileId: uuid("profile_id")
+    .primaryKey()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  token: uuid("token").notNull().unique().default(sql`gen_random_uuid()`),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 
 export type Profile = typeof profiles.$inferSelect;
 export type NewProfile = typeof profiles.$inferInsert;

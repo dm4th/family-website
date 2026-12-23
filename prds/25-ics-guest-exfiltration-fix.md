@@ -87,6 +87,7 @@ src/app/api/ics/[scope]/route.ts                          # (optional) Cache-Con
 
 - A person reads their own link with `my_calendar_token()` and resets it with `reset_my_calendar_token()`. Both work for an active person's own sign-in, and not for a connected agent.
 - A database trigger resets the link when someone is deactivated.
+- Links live in `calendar_links` (`20261223000002_calendar_links.sql`), which only the calendar functions use. Someone who joins gets theirs the first time it's read.
 - The two feed functions stay callable without a sign-in, because calendar apps fetch them that way. Existing subscriptions keep working.
 
 ## Reviewer sign-off (I check these)
