@@ -100,6 +100,15 @@ Both `+guest`/`+guest2` test accounts happened to be deactivated already, giving
 - **Active-user-unaffected:** guaranteed by construction — `is_active()` returns true for an active caller, so the restrictive `AND is_active()` is a no-op and prior access is unchanged; prod is live serving active members.
 - Testing gotcha logged: the dev server must run **main's** code, not a stale worktree checkout, or the middleware/callback gates appear absent (they live only in app code; RLS still denies data regardless).
 
+### Access rules (2026-12-23)
+
+`20261223000001_access_rules.sql`; checks in `supabase/tests/access-rules.sql`.
+
+- `intake_documents` and `property_reminders` carry the restrictive `active only` policy, like the other tables.
+- **One restrictive policy, `all buckets: active only`, covers every storage bucket**, including any added later. The trust and personal-finance buckets keep their own stricter policies as well.
+- **Deactivation** resets the calendar link and revokes that person's pending invitations by trigger, so it holds however the change is made. A move from admin to member revokes their pending admin invitations; a move to guest revokes all of them.
+- New tables need the `active only` policy. New functions name both roles: `revoke all ... from public, anon`.
+
 ### Follow-ups
 - Optional: a live positive control of the middleware mid-session redirect on a freshly-deactivated *active* account (needs an active test account; both test guests are currently deactivated). Low value — the redirect shares the exact `is_active` RPC + `/deactivated` target proven in the callback re-login block.
 - No guard against deactivating the **last admin** (would brick admin access) — worth a small guard eventually.

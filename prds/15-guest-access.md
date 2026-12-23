@@ -320,6 +320,16 @@ A brand-new guest (`onboarded_at = null`) hit **`ERR_TOO_MANY_REDIRECTS`** and w
 
 ---
 
+### Access rules (2026-12-23)
+
+`20261223000001_access_rules.sql`; checks in `supabase/tests/access-rules.sql`.
+
+- **Photo files follow the `photos` table.** A guest reads a file, or its `_thumb` companion, when it belongs to a photo of a property they hold a current grant on (`can_guest_read_photo_object()`). Members read every photo.
+- **Guests are read-only** in the photos bucket and the `photos` table. `/profile/edit` shows a guest their initials and the details form, with no picture upload.
+- **The bucket** takes the six types in `ALLOWED_MIME_TYPES`, up to `MAX_PHOTO_BYTES`. Change `src/lib/photo-utils.ts` and the bucket together.
+- **Invitations** are managed by members and admins. One counts at sign-up while its sender is an active member (for an admin invitation, an active admin). One with no sender doesn't count, so re-send it from Admin.
+- **`can_view_property()` and `property_busy_ranges()`** answer for a signed-in, active caller.
+
 ## Round 2 — testing feedback (2026-06-30)
 
 Live round-2 guest testing went well ("the guest page process looks great"), and the magic-link/invite emails now route through Resend (see [14 — Booking Notifications](14-booking-notifications.md) §14-R2-OPS — Supabase Auth custom SMTP, done). One real gap surfaced.

@@ -1,10 +1,10 @@
 import type { NextConfig } from "next";
+import { FINANCE_PATH } from "./src/lib/personal-finance/shared";
 
 // --- Security headers (PRD 28) -------------------------------------------
 //
-// CSP ships in REPORT-ONLY mode first: violations show up in the browser
-// console / reporting API without breaking the page. After a clean window
-// against the live app, flip `CSP_REPORT_ONLY` to false to enforce.
+// The CSP is ENFORCED. To go back to reporting only (violations show in the
+// browser console, nothing is blocked), set `CSP_REPORT_ONLY` to true.
 //
 // The allowlist is derived from the app's actual external surface:
 //   - Supabase (auth REST, PostgREST, Storage signed URLs, Realtime wss)
@@ -20,11 +20,11 @@ import type { NextConfig } from "next";
 // self-hosted by next/font. If a future integration adds a browser-side
 // origin, extend the matching directive here and record it in PRD 28.
 //
-// /advisory/my-finances also gets its own stricter, already-enforced policy
-// from proxy.ts (PRD 42, src/lib/security/finance-csp.ts). When flipping the
-// flag below, check that page still sends the strict one.
+// /advisory/my-finances sends its own stricter policy from proxy.ts (PRD 42,
+// src/lib/security/finance-csp.ts). Both use the same header name, so the
+// site-wide one skips that path (see headers() below) and never competes.
 
-const CSP_REPORT_ONLY = true;
+const CSP_REPORT_ONLY = false;
 
 const isDev = process.env.NODE_ENV === "development";
 
@@ -56,6 +56,8 @@ const csp = [
   // apis.google.com is the Picker's own XHR back to Google.
   `connect-src 'self' https://${supabaseHost} wss://${supabaseHost} https://accounts.google.com https://apis.google.com https://www.googleapis.com https://photospicker.googleapis.com https://*.googleusercontent.com`,
   `font-src 'self'`,
+  // blob: is how the How-To Videos upload reads a clip's length (PRD 41).
+  `media-src 'self' blob:`,
   // The Google Picker renders inside an iframe served from docs.google.com,
   // with apis.google.com hosting the shim that talks to it (PRD 38).
   // youtube-nocookie.com is the How-To Videos player (PRD 41).
@@ -71,13 +73,14 @@ const csp = [
   ...(isDev ? [] : [`upgrade-insecure-requests`]),
 ].join("; ");
 
+const cspHeader = {
+  key: CSP_REPORT_ONLY
+    ? "Content-Security-Policy-Report-Only"
+    : "Content-Security-Policy",
+  value: csp,
+};
+
 const securityHeaders = [
-  {
-    key: CSP_REPORT_ONLY
-      ? "Content-Security-Policy-Report-Only"
-      : "Content-Security-Policy",
-    value: csp,
-  },
   // Redundant with frame-ancestors 'none' but kept for older UA coverage.
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -104,6 +107,11 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+      {
+        // Everywhere except My Finances and anything under it.
+        source: `/((?!${FINANCE_PATH.slice(1)}(?:/|$)).*)`,
+        headers: [cspHeader],
       },
     ];
   },

@@ -75,6 +75,13 @@ In the app:
 - Hitting the DB from the app should respect RLS — to be exercised in
   chunks 4 (family directory) and 5 (property pages)
 
+## First admin on a new database
+
+An invitation counts while its sender is an active admin or member, and the
+seeded ones have no sender. On a new database, create the first admin's sign-in
+and `profiles` row (`role = 'admin'`) by hand, then invite everyone else from
+Admin.
+
 ## Writing new migrations later
 
 ```bash

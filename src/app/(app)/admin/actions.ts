@@ -148,19 +148,12 @@ export async function setMemberActivation(
 
   // Deactivation is now DB-enforced (PRD 26): the is_active() restrictive RLS
   // policies deny a deactivated user every read/write the moment this stamp
-  // lands. Rotating ics_token in the same update kills any leaked calendar-feed
-  // URL immediately (belt-and-suspenders with PRD 25, which also rejects a
-  // deactivated token in the feed function). Reactivation clears the stamp; the
-  // rotated token stays rotated (harmless — the old URL is simply dead).
-  const patch: { deactivated_at: string | null; ics_token?: string } = {
-    deactivated_at: deactivate ? new Date().toISOString() : null,
-  };
-  if (deactivate) {
-    patch.ics_token = randomUUID();
-  }
+  // lands. Two triggers follow it: the person's calendar link is replaced, so
+  // the old one stays dead even if they are reactivated, and their pending
+  // invitations are revoked. Reactivation just clears the stamp.
   const { error } = await supabase
     .from("profiles")
-    .update(patch)
+    .update({ deactivated_at: deactivate ? new Date().toISOString() : null })
     .eq("id", profileId);
   if (error) throw new Error(error.message);
 

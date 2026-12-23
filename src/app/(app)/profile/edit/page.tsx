@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { resolveViewer } from "@/lib/guest";
 import { resolveAvatarUrls } from "@/lib/avatars";
 import { Eyebrow, LedgerPanel, PageIntro, SalonPanel } from "@/components/shell";
+import { ProfileAvatar } from "@/components/profile-avatar";
 import { ProfilePhotosSection } from "@/components/profile-photos-section";
 import { ProfileEditForm } from "./profile-edit-form";
 import { GuestProfileForm } from "./guest-profile-form";
@@ -43,26 +44,18 @@ export default async function ProfileEditPage() {
           context="So your host can reach you during your stay."
         />
 
+        {/* Photo uploads are for family; a guest sees the picture their
+            sign-in came with, or their initials. */}
         <LedgerPanel className="max-w-2xl">
-          <div className="flex flex-col gap-5">
-            <Eyebrow>Your photo</Eyebrow>
-            <ProfilePhotosSection
-              profileId={profile.id}
-              userId={viewer.userId}
-              avatarSrc={avatarSrc}
-              avatarUrl={profile.avatar_url}
-              fullName={profile.full_name}
+          <div className="flex flex-col gap-6">
+            <ProfileAvatar name={profile.full_name} src={avatarSrc} size="lg" />
+            <GuestProfileForm
+              profile={{
+                fullName: profile.full_name,
+                phone: profile.phone,
+              }}
             />
           </div>
-        </LedgerPanel>
-
-        <LedgerPanel className="max-w-2xl">
-          <GuestProfileForm
-            profile={{
-              fullName: profile.full_name,
-              phone: profile.phone,
-            }}
-          />
         </LedgerPanel>
       </div>
     );

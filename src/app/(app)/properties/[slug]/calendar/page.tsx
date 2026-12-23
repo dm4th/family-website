@@ -115,13 +115,9 @@ export default async function PropertyCalendarPage({
 
   // Calendar-subscription links for this property's feed, keyed to the
   // viewer's personal feed token.
-  const { data: me } = await supabase
-    .from("profiles")
-    .select("ics_token")
-    .eq("id", user.id)
-    .single();
-  const feedLinks = me?.ics_token
-    ? buildIcsFeedLinks(await getSiteOrigin(), property.slug, me.ics_token)
+  const { data: feedToken } = await supabase.rpc("my_calendar_token");
+  const feedLinks = feedToken
+    ? buildIcsFeedLinks(await getSiteOrigin(), property.slug, feedToken as string)
     : null;
 
   // Pull a generous window so the calendar can scroll freely without refetch.

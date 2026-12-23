@@ -117,9 +117,10 @@ export default async function PropertyDetailPage({
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const currentUserId = user?.id ?? null;
   const viewer = await resolveViewer();
   const isGuest = viewer?.isGuest ?? false;
+  // Uploaders can remove their own photos; guests are read-only on photos.
+  const currentUserId = isGuest ? null : (user?.id ?? null);
   // For a guest who reached a non-granted property, RLS already returned no row
   // above (→ notFound). A guest who got here is therefore granted; we still
   // gate member-only affordances below on isGuest.

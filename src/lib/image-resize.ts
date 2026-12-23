@@ -15,6 +15,7 @@ import {
   THUMB_MAX_DIMENSION,
   DISPLAY_QUALITY,
   THUMB_QUALITY,
+  mimeFromFileName,
 } from "@/lib/photo-utils";
 
 export type PreparedUpload = {
@@ -92,15 +93,18 @@ export async function prepareImageForUpload(
   file: File,
   opts?: { maxEdge?: number; withThumb?: boolean },
 ): Promise<PreparedUpload> {
+  // The browser leaves `type` empty for formats it doesn't know, so fall back
+  // to what the file name says.
+  const type = file.type || mimeFromFileName(file.name) || "";
   const fallback: PreparedUpload = {
     display: file,
     thumb: null,
-    contentType: file.type || "application/octet-stream",
+    contentType: type || "application/octet-stream",
     outputName: file.name,
     passthrough: true,
   };
 
-  if (isPassthroughType(file.type)) return fallback;
+  if (isPassthroughType(type)) return fallback;
 
   let bitmap: ImageBitmap;
   try {
