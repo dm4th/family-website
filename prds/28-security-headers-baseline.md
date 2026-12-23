@@ -1,7 +1,7 @@
 # 28 — Security Headers & CSP Baseline
 
 **Phase**: 6 (security hardening / financial-readiness foundation) · **Depends on**: nothing
-**Status**: 🚧 built, in review — [PR #28](https://github.com/dm4th/family-website/pull/28) (2026-07-02). CSP is **report-only**; enforce-flip is the follow-up after a clean window. — **SECURITY, MEDIUM** (foundation for the 07/08 financial bar).
+**Status**: ✅ shipped ([PR #28](https://github.com/dm4th/family-website/pull/28), 2026-07-02, report-only). **CSP enforced 2026-12-23**, see [Enforced](#enforced-2026-12-23). — **SECURITY, MEDIUM** (foundation for the 07/08 financial bar).
 **Parallel-safe with**: everything (touches only `next.config.ts` + possibly a headers config). No shared app files.
 
 ---
@@ -53,7 +53,7 @@ next.config.ts    # headers() with CSP (report-only first) + HSTS + frame/nosnif
 **Key file**: [next.config.ts](../next.config.ts) — the whole change. `headers()` applies one header set to `/(.*)`.
 
 **What ships**:
-- **CSP in Report-Only mode** (`CSP_REPORT_ONLY = true` flag at the top of the config). Flip to `false` to enforce after a clean window of real usage. Violations surface in the browser console (no report endpoint wired; add `report-to` later if we want server-side collection).
+- **CSP, enforced since 2026-12-23** (`CSP_REPORT_ONLY = false` at the top of the config). Set it to `true` to go back to reporting only. Violations surface in the browser console (no report endpoint wired; add `report-to` later if we want server-side collection).
 - HSTS `max-age=63072000; includeSubDomains; preload` + `upgrade-insecure-requests` (both **prod-only** — dev localhost must not be pinned to HTTPS).
 - `X-Frame-Options: DENY` + CSP `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(self), microphone=(), geolocation=()`.
 
@@ -61,11 +61,12 @@ next.config.ts    # headers() with CSP (report-only first) + HSTS + frame/nosnif
 
 | Directive | Origins beyond `'self'` | Why |
 |---|---|---|
-| `script-src` | `'unsafe-inline'`, dev-only `'unsafe-eval'`, `accounts.google.com` | Next inline bootstrap + next-themes anti-flash snippet; React dev overlay; GIS loader (`/gsi/client`) |
+| `script-src` | `'unsafe-inline'`, dev-only `'unsafe-eval'`, `accounts.google.com`, `apis.google.com` | Next inline bootstrap + next-themes anti-flash snippet; React dev overlay; GIS loader (`/gsi/client`); Google Picker library (PRD 38) |
 | `style-src` | `'unsafe-inline'` | React inline style attributes; no external stylesheets (fonts self-hosted by next/font) |
-| `img-src` | `blob:`, `data:`, Supabase project host, `*.googleusercontent.com` | signed Storage URLs + upload previews; Google-account avatars copied at signup |
-| `connect-src` | Supabase host (https + **wss**), `accounts.google.com`, `photospicker.googleapis.com`, `*.googleusercontent.com` | auth/REST/Storage + Realtime; GIS; Picker REST; Picker photo-byte downloads |
-| `frame-src` | `accounts.google.com` | GIS iframe |
+| `img-src` | `blob:`, `data:`, Supabase project host, `*.googleusercontent.com`, `i.ytimg.com` | signed Storage URLs + upload previews; Google-account avatars copied at signup; how-to video thumbnails (PRD 41) |
+| `connect-src` | Supabase host (https + **wss**), `accounts.google.com`, `apis.google.com`, `www.googleapis.com`, `photospicker.googleapis.com`, `*.googleusercontent.com` | auth/REST/Storage + Realtime; GIS; Google Picker; Google Doc text (PRD 38) and how-to video uploads (PRD 41); Picker REST; Picker photo-byte downloads |
+| `media-src` | `blob:` | reading a clip's length before a how-to video upload (PRD 41) |
+| `frame-src` | `accounts.google.com`, `docs.google.com`, `apis.google.com`, `www.youtube-nocookie.com` | GIS iframe; Google Picker (PRD 38); how-to video player (PRD 41) |
 | `form-action` | Supabase host, `accounts.google.com` | **Gotcha**: Chrome checks `form-action` against the whole redirect chain of a form POST — "Continue with Google" is a server action that 303s to Supabase `/auth/v1/authorize` → `accounts.google.com`. `'self'`-only would break Google sign-in at enforce time. |
 | `object-src 'none'`, `base-uri 'self'` | — | standard hardening |
 
@@ -89,6 +90,16 @@ The Supabase host is read from `NEXT_PUBLIC_SUPABASE_URL` at config-eval time (`
 - Rate limiting / WAF (login, invites, feedback, ICS) — still deferred, tracked in the master plan.
 - Optional: `report-to` endpoint for CSP telemetry instead of console-only.
 - Enforce-phase: nonce-based `script-src` via `proxy.ts` (see decision above).
+
+### Enforced (2026-12-23)
+
+- `CSP_REPORT_ONLY = false`, plus `media-src 'self' blob:`. It's one commit, so it can be reverted on its own.
+- **My Finances sends only its own stricter policy** (PRD 42, set in `proxy.ts`). The site-wide CSP skips `FINANCE_PATH` and everything under it; the other security headers still apply there.
+- `script-src` keeps `'unsafe-inline'`. Nonces stay the follow-up.
+- With JavaScript off, submitting the agent consent page to an agent on another site is blocked by `form-action`. Accepted: consent needs JavaScript (PRD 43).
+- **Expected console line**: opening an album logs one blocked `eval`. It's a feature check in a library JSZip uses, which handles the refusal; zip upload works.
+
+**Walked with the policy enforced** (production build, local Supabase over HTTPS, Chromium): email sign-in; Google sign-in as far as Google, with JavaScript on and off; JPEG, PNG, HEIC and zip uploads; Google Photos and Google Doc pickers; how-to video length check, thumbnail and player; agent consent through to a token; My Finances; the main pages as a member and as a guest. Google and YouTube were stand-ins, so the real ones are checked on the live site after the deploy.
 
 ## Reviewer sign-off (I check these)
 - [ ] CSP shipped **report-only first**, then enforced only after a clean window (no "broke the site for Grandma" risk).
