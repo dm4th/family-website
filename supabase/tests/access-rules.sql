@@ -317,6 +317,26 @@ select pg_temp.refused('the old link stops working', pg_temp.feed('first'));
 select pg_temp.says('the new link works', '1', pg_temp.feed('second'));
 select pg_temp.says('nobody else''s link changed', '1', pg_temp.feed('ten'));
 
+-- After 20261223000002 the links live in a table only the functions use.
+reset role;
+select to_regclass('public.calendar_links') is not null as links_table \gset
+\if :links_table
+select pg_temp.says('links are kept in calendar_links alone', '0', $$
+  select count(*) from information_schema.columns
+   where table_schema = 'public' and table_name = 'profiles' and column_name = 'ics_token'$$);
+select pg_temp.be(1);
+select pg_temp.refused('member cannot read the links table', 'select * from public.calendar_links');
+select pg_temp.refused('member cannot change the links table', 'update public.calendar_links set token = gen_random_uuid()');
+select pg_temp.be(2, 'totp');
+select pg_temp.refused('admin cannot read the links table', 'select * from public.calendar_links');
+select pg_temp.be(3);
+select pg_temp.refused('guest cannot read the links table', 'select * from public.calendar_links');
+select pg_temp.be(1, 'agent');
+select pg_temp.refused('an agent cannot read the links table', 'select * from public.calendar_links');
+select pg_temp.be_nobody();
+select pg_temp.refused('signed out: cannot read the links table', 'select * from public.calendar_links');
+\endif
+
 -- ------------------------------------------------ 4. invitations
 select pg_temp.be(10);
 select pg_temp.touches('member invites a member', 1, pg_temp.invite('ac-m@test.local', 'member', 10));
