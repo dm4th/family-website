@@ -2,7 +2,10 @@
 //
 // Members see every stay, as on the site. A guest sees the stays they are on
 // (RLS) and, for a property they can visit, which dates are taken: no names,
-// guest counts or notes (PRD 15). Booking notes are never returned here.
+// guest counts or notes (PRD 15). Members get reminder
+// notes, as on a property's calendar page. Booking notes come
+// only with a pending request, and only to the people who can approve it, as
+// on the site.
 
 import { z } from "zod";
 
@@ -12,10 +15,12 @@ import {
   fetchCalendarBookings,
   fetchCalendarProperty,
   fetchCalendarReminders,
+  fetchPendingBookings,
   reminderDates,
   type CalendarBookingRow,
   type CalendarReminderRow,
   type CalendarWindow,
+  type PendingBookingRow,
 } from "@/lib/calendar";
 import type { PeakPeriodRange } from "@/lib/db/schema";
 import { displayName } from "@/lib/display-name";
@@ -66,7 +71,7 @@ export const getCalendar = defineTool({
   name: "get_calendar",
   title: "Get Calendar",
   description:
-    "Who is staying where, and property reminders such as bills, for a date range (from today by default). Members see every approved and pending stay; guests see only the stays they are on. To ask whether dates are free, use get_availability. end_date is checkout day, not a night of the stay.",
+    "Who is staying where, and property reminders such as bills (with their notes), for a date range (from today by default). Members see every approved and pending stay; guests see only the stays they are on. To ask whether dates are free, use get_availability. end_date is checkout day, not a night of the stay.",
   roles: EVERYONE,
   input: z.object({
     property: propertyRef.optional(),
@@ -116,6 +121,7 @@ export const getCalendar = defineTool({
           property: byId.get(r.property_id) ?? null,
           date,
           title: r.title,
+          notes: r.notes,
           repeats: r.recurrence,
         })),
       )
@@ -204,5 +210,63 @@ export const getAvailability = defineTool({
       ...forMembers,
       page_url: `${ctx.origin}/properties/${property.slug}/calendar`,
     };
+  },
+});
+
+export const listPendingRequests = defineTool({
+  name: "list_pending_requests",
+  title: "List Pending Requests",
+  description:
+    "Booking requests waiting for this person's approval, with the notes sent with them. Only for admins: a site admin sees every property's requests, a property admin sees their own properties'. It can't approve or decline; page_url is where to do that. A member's own requests are in get_calendar.",
+  // Property admins have the member role, so members are shown the tool, and
+  // one who approves for no property is refused.
+  roles: ["member", "admin"],
+  input: z.object({ property: propertyRef.optional() }),
+  annotations: READ_ONLY,
+  async run(args, ctx) {
+    const isSiteAdmin = ctx.role === "admin";
+    let mine = new Set<string>();
+    if (!isSiteAdmin) {
+      mine = new Set(
+        rows<{ property_id: string }>(
+          await ctx.supabase
+            .from("property_admins")
+            .select("property_id")
+            .eq("profile_id", ctx.identity.userId),
+        ).map((r) => r.property_id),
+      );
+    }
+    const only = args.property ? await resolveProperty(ctx, args.property) : null;
+    if (!isSiteAdmin && (only ? !mine.has(only.id) : mine.size === 0)) {
+      throw new ToolRefusal(
+        "Only an admin can see pending requests. This member's own requests are in get_calendar.",
+      );
+    }
+
+    // The Admin page lists every request; a property's calendar page, where a
+    // property admin sees them, covers only its own window.
+    const window = calendarWindow();
+    const requests = rows<PendingBookingRow>(await fetchPendingBookings(ctx.supabase))
+      .filter((b) => !only || b.property_id === only.id)
+      .filter(
+        (b) =>
+          isSiteAdmin ||
+          (mine.has(b.property_id) &&
+            b.end_date >= window.start &&
+            b.start_date <= window.end),
+      )
+      .map((b) => ({
+        id: b.id,
+        property: b.properties,
+        start_date: b.start_date,
+        end_date: b.end_date,
+        requested_by: displayName(b.profiles?.full_name),
+        guest_count: b.guest_count,
+        notes: b.notes,
+        page_url: b.properties
+          ? `${ctx.origin}/properties/${b.properties.slug}/calendar`
+          : null,
+      }));
+    return { total: requests.length, requests };
   },
 });

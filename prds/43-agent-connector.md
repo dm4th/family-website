@@ -231,15 +231,16 @@ Personal access tokens, any service-role path, agents acting for someone other t
 ### Slice 1b (PR #81, built 2026-12-25)
 
 **What shipped**
-- **Eight read tools**, all `readOnlyHint`, each audited through the same registry as `whoami`:
+- **Nine read tools**, all `readOnlyHint`, each audited through the same registry as `whoami`:
 
 | Tool | Reads what this page reads | Who |
 |---|---|---|
 | `list_properties` | Properties | everyone |
 | `get_property` (slug, id or name) | the property page: notes, Wi-Fi, key info, how-to, guidelines, contacts, how-to videos as title and link | everyone |
 | `search_how_to` | the same, searched across properties | everyone |
-| `get_calendar` | Calendar. Guests: only the stay they're on, as property and dates | everyone |
+| `get_calendar` | Calendar, plus reminder notes from each property's calendar page (Dan, 2026-12-25). Guests: only the stay they're on, as property and dates | everyone |
 | `get_availability` | the property's calendar. Guests: booked dates only | everyone |
+| `list_pending_requests` | the requests waiting for approval, with their notes: the Admin page for a site admin, their properties' calendar pages for a property admin | site and property admins; anyone else is refused |
 | `search_directory`, `get_person` | the directory, a person's page, their tree page | members, admins |
 | `search_family_history` | stories, timeline, tree | members, admins |
 
@@ -252,7 +253,8 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Decisions made during build**
 - **Wi-Fi passwords and door, gate and alarm codes go to the agent** (Dan, 2026-12-25). `get_property` and `search_how_to` return the page's text in full.
 - **People's contact details stay on the site** (Dan, 2026-12-25). Directory tools return no phone number or email, only `page_url` and whether the page has a phone number. Searching for a number or email finds no one. A *property's* contacts (caretaker, plumber) do come with phone and email, as on its page.
-- **Narrower than the page on purpose:** no booking or reminder notes, no full birth or death dates (years only), no photo files or signed links, no list of who has access to a property, no video descriptions or transcripts (41 s2). Calendar tools refuse dates outside the site's own window of six months either way.
+- **Pending requests moved here from slice 2** (Dan, 2026-12-25), read-only, for the people who approve them on the site. Their notes come with them. Property admins have the member role, so members see the tool listed and are refused. Approving and declining stay in slice 2.
+- **Narrower than the page on purpose:** no notes on stays in `get_calendar`, no full birth or death dates (years only), no photo files or signed links, no list of who has access to a property, no video descriptions or transcripts (41 s2). Calendar tools refuse dates outside the site's own window of six months either way.
 - **No recursion:** `agent_session_ok()` reads only the JWT and `auth.sessions`, and calls none of the functions that call it.
 - **Cost**, on 20,000 photo rows: 133 ms on the old policies, 68 ms (browser) and 73 ms (agent) on the new ones. The extra check is about 10 to 20 µs per call, and the subselect makes it one call per statement.
 - **Still answers a disconnected token:** a few `security definer` functions that only tell a caller about themselves (such as `has_verified_authenticator()`). Signed file links already handed out run to their own expiry.
@@ -261,7 +263,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint .` and `next build` pass.
-- **Parity: 203 checks, all pass**, for a guest, a member, a property admin and a site admin. Real PostgREST and every migration on Postgres 16, with the built site in front. Each tool's ids are compared with the page rendered for the same person. Also covered: wrong audience, browser token, deactivated person, disconnected agent, agent tokens used directly against the database (trust and My Finances tables are empty), one audit row per call.
+- **Parity: 220 checks, all pass**, for a guest, a member, a property admin and a site admin. Real PostgREST and every migration on Postgres 16, with the built site in front. Each tool's ids are compared with the page rendered for the same person. Also covered: wrong audience, browser token, deactivated person, disconnected agent, agent tokens used directly against the database (trust and My Finances tables are empty), one audit row per call.
 - **Database suite** (`supabase/tests/prd43-s1b.sql`): 50 checks, all pass.
 - Slice 1a's suites still pass, and the other suites in `supabase/tests` print the same results with and without the migration.
 

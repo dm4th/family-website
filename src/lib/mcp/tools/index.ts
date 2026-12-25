@@ -3,7 +3,7 @@
 
 import type { AnyTool } from "../registry";
 import { whoami } from "./account";
-import { getAvailability, getCalendar } from "./calendar";
+import { getAvailability, getCalendar, listPendingRequests } from "./calendar";
 import { getPerson, searchDirectory, searchFamilyHistory } from "./family";
 import { getProperty, listProperties, searchHowTo } from "./properties";
 
@@ -14,6 +14,7 @@ export const ALL_TOOLS: readonly AnyTool[] = [
   searchHowTo,
   getCalendar,
   getAvailability,
+  listPendingRequests,
   searchDirectory,
   getPerson,
   searchFamilyHistory,

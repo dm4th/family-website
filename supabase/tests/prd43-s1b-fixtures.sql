@@ -56,14 +56,16 @@ insert into public.property_reminders (id, property_id, title, notes, due_date, 
   (pg_temp.id('a', 1), pg_temp.id('2', 1), 'Insurance', 'reminder-notes-text', current_date + 5, 'monthly'),
   (pg_temp.id('a', 2), pg_temp.id('2', 2), 'Taxes', null, current_date + 9, 'none');
 
--- b5 is a year out, past what the calendars cover; b4 and b6 aren't on them.
+-- b5 and b8 are over a year out, past what the calendars cover; b4 and b6 aren't on them.
 insert into public.bookings (id, property_id, requested_by, start_date, end_date, status, guest_count, notes) values
   (pg_temp.id('3', 1), pg_temp.id('2', 1), pg_temp.id('1', 1), current_date + 10, current_date + 14, 'approved', 3, 'booking-notes-text'),
-  (pg_temp.id('3', 2), pg_temp.id('2', 1), pg_temp.id('1', 9), current_date + 20, current_date + 22, 'pending', 2, 'booking-notes-text'),
+  (pg_temp.id('3', 2), pg_temp.id('2', 1), pg_temp.id('1', 9), current_date + 20, current_date + 22, 'pending', 2, 'pending-notes-one'),
   (pg_temp.id('3', 3), pg_temp.id('2', 2), pg_temp.id('1', 2), current_date + 10, current_date + 12, 'approved', 1, null),
   (pg_temp.id('3', 4), pg_temp.id('2', 1), pg_temp.id('1', 1), current_date + 30, current_date + 31, 'declined', 1, null),
   (pg_temp.id('3', 5), pg_temp.id('2', 1), pg_temp.id('1', 1), current_date + 370, current_date + 372, 'approved', 1, null),
-  (pg_temp.id('3', 6), pg_temp.id('2', 1), pg_temp.id('1', 1), current_date + 40, current_date + 41, 'cancelled', 1, null);
+  (pg_temp.id('3', 6), pg_temp.id('2', 1), pg_temp.id('1', 1), current_date + 40, current_date + 41, 'cancelled', 1, null),
+  (pg_temp.id('3', 7), pg_temp.id('2', 2), pg_temp.id('1', 1), current_date + 24, current_date + 26, 'pending', 4, 'pending-notes-two'),
+  (pg_temp.id('3', 8), pg_temp.id('2', 1), pg_temp.id('1', 1), current_date + 400, current_date + 402, 'pending', 1, null);
 insert into public.property_guests (property_id, profile_id, booking_id, expires_at) values
   (pg_temp.id('2', 1), pg_temp.id('1', 3), pg_temp.id('3', 1), null),
   (pg_temp.id('2', 1), pg_temp.id('1', 5), pg_temp.id('3', 1), now() - interval '1 minute'),

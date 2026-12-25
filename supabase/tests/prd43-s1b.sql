@@ -190,7 +190,7 @@ begin
   perform pg_temp.off();
   perform pg_temp.be(1, 'browser');
   perform pg_temp.t('members still read every booking',
-    (select count(*) = 6 from public.bookings where id::text like '43000000%'));
+    (select count(*) = 8 from public.bookings where id::text like '43000000%'));
   perform pg_temp.be(3, 'browser');
   update public.bookings set status = 'cancelled' where id = pg_temp.id('3', 1);
   perform pg_temp.off();

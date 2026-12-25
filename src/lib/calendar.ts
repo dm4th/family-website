@@ -56,6 +56,7 @@ export type CalendarReminderRow = {
   id: string;
   property_id: string;
   title: string;
+  notes: string | null;
   due_date: string;
   recurrence: ReminderRecurrence;
 };
@@ -67,7 +68,7 @@ export type CalendarReminderRow = {
 export function fetchCalendarReminders(supabase: SupabaseClient) {
   return supabase
     .from("property_reminders")
-    .select("id, property_id, title, due_date, recurrence")
+    .select("id, property_id, title, notes, due_date, recurrence")
     .order("due_date", { ascending: true });
 }
 
@@ -96,4 +97,31 @@ export function fetchCalendarProperty(supabase: SupabaseClient, slug: string) {
     .select("id, slug, name, location, max_guests, peak_period_ranges")
     .eq("slug", slug)
     .single();
+}
+
+export type PendingBookingRow = {
+  id: string;
+  property_id: string;
+  start_date: string;
+  end_date: string;
+  guest_count: number;
+  notes: string | null;
+  properties: { slug: string; name: string } | null;
+  profiles: { full_name: string | null; email: string } | null;
+};
+
+/**
+ * Requests waiting for approval, at every property. The notes are for whoever
+ * approves them, so show a row only to a site admin or that property's admin.
+ */
+export function fetchPendingBookings(supabase: SupabaseClient) {
+  return supabase
+    .from("bookings")
+    .select(
+      `id, property_id, start_date, end_date, guest_count, notes,
+       properties:property_id ( slug, name ),
+       profiles:requested_by ( full_name, email )`,
+    )
+    .eq("status", "pending")
+    .order("start_date", { ascending: true });
 }

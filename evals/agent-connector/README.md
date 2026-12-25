@@ -55,7 +55,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the nine member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the ten member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -78,7 +78,7 @@ PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
   evals/agent-connector/parity.sh
 ```
 
-Expect `ALL PASSED` (203 checks), in under a minute. `SKIP_BUILD=1` reuses the
+Expect `ALL PASSED` (220 checks), in under a minute. `SKIP_BUILD=1` reuses the
 last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
 
 The slice's database rules have their own suite:

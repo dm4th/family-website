@@ -88,7 +88,7 @@ const DAY = (d) => sql(`select current_date + ${d}`);
 const window = sql(`select (date_trunc('month', current_date) - interval '6 months')::date || ' ' || (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date`).split(" ");
 const whole = { from: window[0], to: window[1] };
 
-const FAMILY_TOOLS = ["search_directory", "get_person", "search_family_history"];
+const FAMILY_TOOLS = ["list_pending_requests", "search_directory", "get_person", "search_family_history"];
 const EVERYONE_TOOLS = ["whoami", "list_properties", "get_property", "search_how_to", "get_calendar", "get_availability"];
 
 /** Each line of a tool's text must be on the page (Markdown marks aside). */
@@ -164,6 +164,8 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     const propertyPage = await open(n, "/properties/p43-one/calendar");
     const mine = await call(n, "get_calendar", { ...whole, property: "p43-one" });
     same(`${who}: get_calendar for one property`, mine.stays.map((s) => s.id), linksOn(propertyPage, new RegExp(`"id":"(43000000-0000-0000-0003-\\d{12})","startIso"`, "g")));
+    const notes = mine.reminders.map((r) => r.notes).filter(Boolean);
+    check(notes.includes("reminder-notes-text") && notes.every((x) => propertyPage.html.includes(x)), `${who}: reminder notes = the property's calendar page`, notes);
     const avail = await call(n, "get_availability", { property: "p43-one", ...whole });
     same(`${who}: get_availability booked`, avail.booked.map((b) => b.start_date), [DAY(10)]);
     same(`${who}: get_availability awaiting approval`, avail.awaiting_approval.map((b) => b.start_date), [DAY(20)]);
@@ -171,6 +173,36 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     check(avail.free.some((f) => f.end_date === DAY(10)) && avail.free.some((f) => f.start_date === DAY(14)), `${who}: free dates meet the stay at both ends`, avail.free);
   }
   check((await call(n, "get_calendar", { from: DAY(300), to: DAY(400) })).isError, `${who}: dates past the calendar are refused`);
+
+  // ---- Requests waiting for approval: only for whoever approves them
+  if (!guest) {
+    const all = await call(n, "list_pending_requests");
+    const oneCal = await open(n, "/properties/p43-one/calendar");
+    const twoCal = await open(n, "/properties/p43-two/calendar");
+    const waiting = (page) => linksOn(page, /"bookingId":"([\da-f-]{36})","mode":"pending"/g);
+    const admin = await open(n, "/admin");
+    if (who === "member") {
+      check(all.isError && !all.requests && admin.missing && !waiting(oneCal).length && !waiting(twoCal).length, "member: no pending requests, as on the site", all);
+      check((await call(n, "list_pending_requests", { property: "p43-one" })).isError, "member: nor for one property");
+    } else {
+      const notesOn = (page) => sorted(page.html.match(/pending-notes-(one|two)/g) ?? []);
+      if (who === "site admin") {
+        same("site admin: pending requests = the Admin page", all.requests.map((r) => r.id), [id(3, 2), id(3, 7), id(3, 8)]);
+        same("site admin: their notes = the Admin page", all.requests.flatMap((r) => r.notes ?? []), notesOn(admin));
+        const rowsOnAdmin = [...admin.html.matchAll(/Review →/g)].length;
+        check(rowsOnAdmin >= all.requests.length, "site admin: the Admin page lists each one", rowsOnAdmin);
+        const two = await call(n, "list_pending_requests", { property: "p43-two" });
+        same("site admin: one property's requests = its calendar page", two.requests.map((r) => r.id), waiting(twoCal));
+      } else {
+        check(admin.missing, "property admin: the Admin page is closed");
+        same("property admin: pending requests = their property's calendar page", all.requests.map((r) => r.id), waiting(oneCal));
+        same("property admin: with the notes shown there", all.requests.flatMap((r) => r.notes ?? []), notesOn(oneCal));
+        check(!waiting(twoCal).length && (await call(n, "list_pending_requests", { property: "p43-two" })).isError, "property admin: refused for a property they don't run");
+      }
+      check(all.requests.length > 0, `${who}: some requests to compare`);
+    }
+    if (who === "member") check(!everything.join("").includes("pending-notes"), "guest and member: no tool gives a request's notes");
+  }
 
   // ---- Family
   if (guest) {
@@ -180,8 +212,9 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     }
     for (const name of FAMILY_TOOLS) {
       const r = await rpc(agentToken(n), "tools/call", { name, arguments: { id: id(4, 1) } });
-      check(!r.result?.structuredContent && !r.text.includes("Alma"), `guest: ${name} isn't there to call`, r.text.slice(0, 200));
+      check(!r.result?.structuredContent && !/Alma|pending-notes/.test(r.text), `guest: ${name} isn't there to call`, r.text.slice(0, 200));
     }
+    check(!everything.join("").includes("reminder-notes-text"), "guest: no tool gives reminder notes");
     continue;
   }
   const dir = await call(n, "search_directory", { limit: 100 });
@@ -227,7 +260,7 @@ for (const [who, n] of Object.entries(PEOPLE)) {
 
 // ---- What no tool ever says, to anyone
 const said = everything.join("\n");
-for (const secret of ["booking-notes-text", "reminder-notes-text", "video-description-text", "video-transcript-text", "trust-document-title",
+for (const secret of ["booking-notes-text", "video-description-text", "video-transcript-text", "trust-document-title",
   "555-0101", "555-0102", "p43-1@test.local\",\"b", "1901-02-03", "1970-06-07", "Not archival"]) {
   check(!said.includes(secret), `no tool says "${secret}"`);
 }
@@ -235,7 +268,7 @@ check(!/token=|signedURL/.test(said), "no signed file links");
 
 // ---- Audit: one row per call, right person, right agent
 const calls = everything.length;
-check(Number(sql("select count(*) from agent_tool_calls")) === calls && sql("select count(distinct tool) from agent_tool_calls") === "8", `one audit row per call (${calls})`, sql("select tool, count(*) from agent_tool_calls group by 1"));
+check(Number(sql("select count(*) from agent_tool_calls")) === calls && sql("select count(distinct tool) from agent_tool_calls") === "9", `one audit row per call (${calls})`, sql("select tool, count(*) from agent_tool_calls group by 1"));
 check(sql(`select count(*) from agent_tool_calls where client_id <> '${id("e", 1)}' or args_hash is null`) === "0", "every row names the agent and hashes the arguments");
 check(Number(sql("select count(*) from agent_tool_calls where status = 'refused'")) > 0, "refusals are recorded as refused");
 
