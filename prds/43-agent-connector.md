@@ -273,7 +273,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - ~~Let a host pick the stay when inviting a guest.~~ Built in s1c.
 - Arguments the MCP SDK rejects (a malformed id, say) never reach a tool, so they aren't audited. Slice 2 decides whether refused attempts should be.
 
-### Slice 1c (built 2026-12-25): which stay a guest is on
+### Slice 1c (PR #82, built 2026-12-25): which stay a guest is on
 
 **What shipped**
 - **"Which stay?"**, optional, wherever a guest is invited: the property page's Add a Guest form, `/invite` and `/admin`. It lists that property's current and upcoming stays, approved or awaiting approval, by dates and who booked. One control: [stay-select.tsx](../src/components/stay-select.tsx); one list: `fetchStayOptions()`.
