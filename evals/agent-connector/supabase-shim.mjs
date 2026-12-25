@@ -1,0 +1,53 @@
+// A thin stand-in for a Supabase project in front of a real PostgREST, for the
+// parity run. Auth is faked (one ES256 key, tokens minted by parity.mjs); the
+// database, its policies and PostgREST are real.
+//   node supabase-shim.mjs <postgrest-url>
+import http from "node:http";
+import fs from "node:fs";
+
+const upstream = new URL(process.argv[2] ?? "http://127.0.0.1:3100");
+const { jwks } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.url)));
+const claims = (req) => {
+  try {
+    return JSON.parse(Buffer.from((req.headers.authorization ?? "").split(".")[1], "base64url"));
+  } catch {
+    return {};
+  }
+};
+http
+  .createServer((req, res) => {
+    const url = new URL(req.url, "http://x");
+    const json = (code, body) => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (url.pathname === "/auth/v1/.well-known/jwks.json") return json(200, jwks);
+    if (url.pathname === "/auth/v1/user") {
+      const { sub, email } = claims(req);
+      return sub
+        ? json(200, { id: sub, aud: "authenticated", role: "authenticated", email, app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" })
+        : json(401, { msg: "no" });
+    }
+    if (url.pathname.startsWith("/storage/v1/object/sign/")) {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () =>
+        json(200, JSON.parse(body).paths.map((path) => ({ path, error: null, signedURL: `/object/sign/x/${path}?token=t` }))),
+      );
+      return;
+    }
+    if (url.pathname.startsWith("/rest/v1/")) {
+      const headers = { ...req.headers, host: upstream.host };
+      // Supabase's gateway treats the bare publishable key as signed out.
+      if (!headers.authorization?.includes(".")) delete headers.authorization;
+      const out = http.request(
+        { host: upstream.hostname, port: upstream.port, method: req.method, path: req.url.slice("/rest/v1".length), headers },
+        (up) => { res.writeHead(up.statusCode, up.headers); up.pipe(res); },
+      );
+      out.on("error", (e) => json(502, { message: String(e) }));
+      req.pipe(out);
+      return;
+    }
+    json(404, { path: url.pathname });
+  })
+  .listen(54321, () => console.log("shim up"));

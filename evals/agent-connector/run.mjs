@@ -64,8 +64,11 @@ const i = await rpc(good, "initialize", init);
 check(i.status === 200 && i.json?.result?.serverInfo?.name === "mathieson-family", "valid: initialize", `${i.status} ${i.text.slice(0, 200)}`);
 const l = await rpc(good, "tools/list", {}, 2);
 const names = l.json?.result?.tools?.map((t) => t.name);
-check(JSON.stringify(names) === '["whoami"]', "valid: tools/list is exactly [whoami]", l.text.slice(0, 300));
-const w = l.json?.result?.tools?.[0];
+check(JSON.stringify([...(names ?? [])].sort()) === JSON.stringify([
+  "get_availability", "get_calendar", "get_person", "get_property", "list_properties",
+  "search_directory", "search_family_history", "search_how_to", "whoami",
+]), "valid: tools/list is exactly the member's nine tools", l.text.slice(0, 300));
+const w = l.json?.result?.tools?.find((t) => t.name === "whoami");
 check(w?.annotations?.readOnlyHint === true && w?.annotations?.openWorldHint === false, "valid: whoami annotated read-only, closed-world", JSON.stringify(w?.annotations));
 const c = await rpc(good, "tools/call", { name: "whoami", arguments: {} }, 3);
 const sc = c.json?.result?.structuredContent;

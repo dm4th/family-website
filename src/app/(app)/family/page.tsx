@@ -4,7 +4,14 @@ import { createClient } from "@/lib/supabase/server";
 import { resolveAvatarUrls } from "@/lib/avatars";
 import { resolveViewer } from "@/lib/guest";
 import { displayName } from "@/lib/display-name";
-import { isInMemoriam, lifespan, type TreePerson } from "@/lib/family-tree";
+import {
+  fetchDirectoryProfiles,
+  fetchPeopleWithoutLogin,
+  toTreePerson,
+  type DirectoryProfile,
+  type PersonRow,
+} from "@/lib/family-data";
+import { isInMemoriam, lifespan } from "@/lib/family-tree";
 import {
   generationLabel,
   GENERATION_UNSET_LABEL,
@@ -14,27 +21,10 @@ import { PageIntro, SectionRule } from "@/components/shell";
 
 export const dynamic = "force-dynamic";
 
-type DirectoryProfile = {
-  id: string;
-  full_name: string | null;
-  avatar_url: string | null;
-  family_branch: string | null;
-  generation: number | null;
-  relationship_notes: string | null;
-  bio: string | null;
-};
-
 export default async function FamilyDirectoryPage() {
   const supabase = await createClient();
   const viewer = await resolveViewer();
-  const { data: profiles, error } = await supabase
-    .from("profiles")
-    .select(
-      "id, full_name, family_branch, generation, relationship_notes, bio, avatar_url, deactivated_at",
-    )
-    .is("deactivated_at", null)
-    .order("generation", { ascending: true, nullsFirst: false })
-    .order("full_name", { ascending: true });
+  const { data: profiles, error } = await fetchDirectoryProfiles(supabase);
 
   if (error) {
     return (
@@ -61,26 +51,9 @@ export default async function FamilyDirectoryPage() {
   // guests, so a guest directory shows just the portal members they can reach.
   const treeOnly: TreeOnlyPerson[] = [];
   if (viewer && !viewer.isGuest) {
-    const { data: people } = await supabase
-      .from("people")
-      .select(
-        "id, display_name, family_branch, birth_date, birth_circa, death_date, death_circa",
-      )
-      .is("profile_id", null)
-      .order("display_name", { ascending: true });
-    for (const p of people ?? []) {
-      const tp: TreePerson = {
-        id: p.id as string,
-        displayName: p.display_name as string,
-        givenName: null,
-        familyName: null,
-        birthDate: (p.birth_date as string | null) ?? null,
-        birthCirca: (p.birth_circa as string | null) ?? null,
-        deathDate: (p.death_date as string | null) ?? null,
-        deathCirca: (p.death_circa as string | null) ?? null,
-        familyBranch: (p.family_branch as string | null) ?? null,
-        profileId: null,
-      };
+    const { data: people } = await fetchPeopleWithoutLogin(supabase);
+    for (const p of (people ?? []) as PersonRow[]) {
+      const tp = toTreePerson(p);
       treeOnly.push({
         id: tp.id,
         name: tp.displayName,

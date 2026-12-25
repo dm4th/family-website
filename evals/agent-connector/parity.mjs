@@ -1,0 +1,263 @@
+// Parity (PRD 43 s1b): for a guest, a member, a property admin and a site admin,
+// each tool returns what that person's browser shows, compared by id against the
+// site's own rendered pages, and nothing the pages leave out. Run by parity.sh.
+import { createPrivateKey, sign } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+
+const { privateJwk } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.url)));
+const key = createPrivateKey({ key: privateJwk, format: "jwk" });
+const BASE = process.env.BASE ?? "http://127.0.0.1:3043";
+const SUPABASE = "http://127.0.0.1:54321";
+const DB = process.env.PARITY_DB;
+const id = (kind, n) => `43000000-0000-0000-${String(kind).padStart(4, "0")}-${String(n).padStart(12, "0")}`;
+const now = Math.floor(Date.now() / 1000);
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const sql = (q) => execFileSync("psql", ["-d", DB, "-Atc", q], { encoding: "utf8" }).trim();
+
+function jwt(claims) {
+  const body = `${b64({ alg: "ES256", typ: "JWT", kid: "k1" })}.${b64({
+    role: "authenticated", is_anonymous: false, iss: `${SUPABASE}/auth/v1`, iat: now, exp: now + 3600, aal: "aal1", ...claims,
+  })}`;
+  return `${body}.${sign("sha256", Buffer.from(body), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+}
+const agentToken = (n, over = {}) =>
+  jwt({
+    sub: id(1, n), email: `p43-${n}@test.local`, session_id: id("b", n), client_id: id("e", 1),
+    aud: ["authenticated", "mathieson-family-connector"], amr: [{ method: "oauth_provider/authorization_code", timestamp: now }], ...over,
+  });
+const browserToken = (n) =>
+  jwt({ sub: id(1, n), email: `p43-${n}@test.local`, session_id: id("c", n), aud: "authenticated", amr: [{ method: "otp", timestamp: now }] });
+
+let failed = 0, count = 0;
+function check(ok, name, extra) {
+  count++;
+  if (!ok) failed++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok || extra === undefined ? "" : `  ${typeof extra === "string" ? extra : JSON.stringify(extra)}`}`);
+}
+const sorted = (xs) => [...new Set(xs)].sort();
+function same(name, tool, page) {
+  const a = sorted(tool), b = sorted(page);
+  check(JSON.stringify(a) === JSON.stringify(b), `${name} (${a.length})`, { tool: a, page: b });
+}
+
+async function rpc(token, method, params = {}) {
+  const res = await fetch(`${BASE}/api/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text.match(/^data: (.*)$/m)?.[1] ?? text); } catch {}
+  return { status: res.status, result: json?.result, text };
+}
+const everything = []; // every tool answer, for the "never says" checks
+async function call(n, name, args = {}) {
+  const { result, text } = await rpc(agentToken(n), "tools/call", { name, arguments: args });
+  if (!result) throw new Error(`${name}: ${text.slice(0, 400)}`);
+  everything.push(JSON.stringify(result));
+  // Arguments the server rejects never reach the tool; no check here means to.
+  if (!result.structuredContent) throw new Error(`${name} rejected: ${text.slice(0, 400)}`);
+  return { ...result.structuredContent, isError: result.isError === true, raw: text };
+}
+
+/** A page as this person's browser gets it: HTML plus React's data, unescaped. */
+async function open(n, path) {
+  const token = browserToken(n);
+  const session = { access_token: token, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: now + 3600, user: { id: id(1, n) } };
+  const value = `base64-${b64(session)}`;
+  const size = 3180;
+  const cookies = value.length <= size
+    ? [`sb-127-auth-token=${value}`]
+    : Array.from({ length: Math.ceil(value.length / size) }, (_, i) => `sb-127-auth-token.${i}=${value.slice(i * size, (i + 1) * size)}`);
+  const res = await fetch(BASE + path, { headers: { cookie: cookies.join("; ") } });
+  const html = (await res.text())
+    .replace(/\\"/g, '"').replace(/\\n/g, "\n").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/<!-- -->/g, "");
+  return { status: res.status, url: res.url.slice(BASE.length), html, missing: res.status === 404 || html.includes("NEXT_HTTP_ERROR_FALLBACK;404") };
+}
+/** Ids of one fixture kind on a page. */
+const idsOn = (page, kind) => sorted(page.html.match(new RegExp(`43000000-0000-0000-${String(kind).padStart(4, "0")}-\\d{12}`, "g")) ?? []);
+const linksOn = (page, re) => sorted([...page.html.matchAll(re)].map((m) => m[1]));
+
+const UUID = "[0-9a-f]{8}-[0-9a-f-]{27}";
+const DAY = (d) => sql(`select current_date + ${d}`);
+const window = sql(`select (date_trunc('month', current_date) - interval '6 months')::date || ' ' || (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date`).split(" ");
+const whole = { from: window[0], to: window[1] };
+
+const FAMILY_TOOLS = ["search_directory", "get_person", "search_family_history"];
+const EVERYONE_TOOLS = ["whoami", "list_properties", "get_property", "search_how_to", "get_calendar", "get_availability"];
+
+/** Each line of a tool's text must be on the page (Markdown marks aside). */
+function allOnPage(value, page, skip = []) {
+  const lost = [];
+  const walk = (v, k) => {
+    if (skip.includes(k)) return;
+    if (Array.isArray(v)) v.forEach((x) => walk(x, k));
+    else if (v && typeof v === "object") Object.entries(v).forEach(([kk, x]) => walk(x, kk));
+    else if (typeof v === "string") {
+      for (const line of v.split("\n").map((l) => l.replace(/^[#\s]+/, "").trim()).filter(Boolean)) {
+        if (!page.html.includes(line)) lost.push(`${k}: ${line}`);
+      }
+    }
+  };
+  walk(value, "");
+  return lost;
+}
+
+const PEOPLE = { guest: 3, member: 1, "property admin": 9, "site admin": 2 };
+for (const [who, n] of Object.entries(PEOPLE)) {
+  const guest = who === "guest";
+  const tools = (await rpc(agentToken(n), "tools/list")).result.tools;
+  same(`${who}: tool list`, tools.map((t) => t.name), guest ? EVERYONE_TOOLS : [...EVERYONE_TOOLS, ...FAMILY_TOOLS]);
+  check(tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations?.openWorldHint === false), `${who}: every tool is read-only`);
+
+  // ---- Properties
+  const list = (await call(n, "list_properties")).properties;
+  const listPage = await open(n, "/properties");
+  same(`${who}: list_properties = the properties page`,
+    list.map((p) => p.slug),
+    // A guest with one property is taken straight to it.
+    guest ? [listPage.url.split("/")[2]] : linksOn(listPage, /href="\/properties\/([a-z0-9-]+)"/g));
+
+  for (const slug of ["p43-one", "p43-two", "p43-three"]) {
+    const page = await open(n, `/properties/${slug}`);
+    const got = await call(n, "get_property", { property: slug });
+    if (page.missing) {
+      check(got.isError && !got.property, `${who}: get_property ${slug} refused, as the page is`, got);
+      continue;
+    }
+    const p = got.property;
+    same(`${who}: get_property ${slug} contacts`, Object.values(p.contacts).flat().map((c) => c.id), idsOn(page, 8));
+    same(`${who}: get_property ${slug} videos`, p.how_to_videos.map((v) => v.id), idsOn(page, 9));
+    const lost = allOnPage({ ...p, how_to_videos: p.how_to_videos.map((v) => v.title) }, page, ["page_url", "id", "status"]);
+    check(lost.length === 0, `${who}: get_property ${slug} says nothing the page doesn't`, lost);
+  }
+  const one = (await call(n, "get_property", { property: "Property One" })).property;
+  check(one.wifi.password === "example-wifi-password" && one.how_to.includes("zebra-0000") && one.contacts.on_the_ground[0].notes === "Gate code 0000",
+    `${who}: get_property by name, with Wi-Fi and codes`);
+
+  const water = await call(n, "search_how_to", { query: "WATER", limit: 50 });
+  same(`${who}: search_how_to only looks at listed properties`, water.results.map((r) => r.property.slug), list.map((p) => p.slug).filter((s) => ["p43-one", "p43-two"].includes(s)));
+  same(`${who}: search_how_to sources`, water.results.filter((r) => r.property.slug === "p43-one").map((r) => r.source), ["how_to", "video", "contact"]);
+
+  // ---- Calendar
+  const cal = await call(n, "get_calendar", whole);
+  if (guest) {
+    same("guest: get_calendar is the stay they're on", cal.stays.map((s) => s.id), [id(3, 1)]);
+    check(!("reminders" in cal) && !JSON.stringify(cal.stays).match(/booked_by|guest_count/), "guest: no reminders, names or counts", cal);
+    const busy = await open(n, "/properties/p43-one/calendar");
+    const avail = await call(n, "get_availability", { property: "p43-one", ...whole });
+    const onPage = linksOn(busy, /"startIso":"([\d-]+)"/g).filter((d) => d <= whole.to);
+    same("guest: get_availability = the availability page", avail.booked.map((b) => b.start_date), onPage);
+    check(!("awaiting_approval" in avail) && !("max_guests" in avail), "guest: availability is dates only", avail);
+    const no = await call(n, "get_availability", { property: "p43-two" });
+    check(no.isError, "guest: no availability for a property they can't see");
+  } else {
+    const page = await open(n, "/calendar");
+    same(`${who}: get_calendar stays = the calendar page`, cal.stays.map((s) => s.id), idsOn(page, 3));
+    const dates = linksOn(page, new RegExp(`"id":"reminder-(${UUID}-[\\d-]{10})"`, "g"));
+    same(`${who}: get_calendar reminders = the calendar page`, cal.reminders.map((r) => `${r.id}-${r.date}`), dates);
+    const propertyPage = await open(n, "/properties/p43-one/calendar");
+    const mine = await call(n, "get_calendar", { ...whole, property: "p43-one" });
+    same(`${who}: get_calendar for one property`, mine.stays.map((s) => s.id), linksOn(propertyPage, new RegExp(`"id":"(43000000-0000-0000-0003-\\d{12})","startIso"`, "g")));
+    const avail = await call(n, "get_availability", { property: "p43-one", ...whole });
+    same(`${who}: get_availability booked`, avail.booked.map((b) => b.start_date), [DAY(10)]);
+    same(`${who}: get_availability awaiting approval`, avail.awaiting_approval.map((b) => b.start_date), [DAY(20)]);
+    check(avail.max_guests === 8 && avail.peak_dates_needing_approval.length === 1, `${who}: peak dates and guest limit`);
+    check(avail.free.some((f) => f.end_date === DAY(10)) && avail.free.some((f) => f.start_date === DAY(14)), `${who}: free dates meet the stay at both ends`, avail.free);
+  }
+  check((await call(n, "get_calendar", { from: DAY(300), to: DAY(400) })).isError, `${who}: dates past the calendar are refused`);
+
+  // ---- Family
+  if (guest) {
+    for (const path of ["/family", "/family/tree", "/family/stories", "/family/timeline", "/calendar"]) {
+      const p = await open(n, path);
+      check(p.url.startsWith("/properties"), `guest: ${path} is closed on the site`, p.url);
+    }
+    for (const name of FAMILY_TOOLS) {
+      const r = await rpc(agentToken(n), "tools/call", { name, arguments: { id: id(4, 1) } });
+      check(!r.result?.structuredContent && !r.text.includes("Alma"), `guest: ${name} isn't there to call`, r.text.slice(0, 200));
+    }
+    continue;
+  }
+  const dir = await call(n, "search_directory", { limit: 100 });
+  const dirPage = await open(n, "/family");
+  same(`${who}: search_directory members = the directory`, dir.results.filter((r) => r.has_login).map((r) => r.id), linksOn(dirPage, new RegExp(`href="/family/(${UUID})"`, "g")));
+  same(`${who}: search_directory tree-only = the directory`, dir.results.filter((r) => !r.has_login).map((r) => r.id), linksOn(dirPage, new RegExp(`href="/family/tree/(${UUID})"`, "g")));
+  same(`${who}: search_directory finds by word`, (await call(n, "search_directory", { query: "alma ANCESTOR" })).results.map((r) => r.id), [id(4, 1)]);
+  check((await call(n, "search_directory", { query: "555-0101" })).total === 0 && (await call(n, "search_directory", { query: "p43-1@test" })).total === 0,
+    `${who}: a phone number or email finds no one`);
+
+  for (const [label, pid] of [["a member", id(1, 1)], ["a tree entry", id(4, 1)], ["a member by tree id", id(4, 3)]]) {
+    const got = await call(n, "get_person", { id: pid });
+    check(Boolean(got.tree) && Boolean(got.directory) === (label !== "a tree entry"), `${who}: get_person, ${label}: found`, got.raw.slice(0, 300));
+    if (got.tree) {
+      const page = await open(n, `/family/tree/${got.tree.id}`);
+      const relatives = ["parents", "spouses", "children", "siblings"].flatMap((k) => got.tree[k].map((r) => r.id));
+      same(`${who}: get_person, ${label}: relatives = their tree page`, [...relatives, got.tree.id], idsOn(page, 4).filter((x) => page.html.includes(`/family/tree/${x}`) || x === got.tree.id));
+      same(`${who}: get_person, ${label}: stories = their tree page`, got.tree.stories.map((s) => s.id), linksOn(page, new RegExp(`href="/family/stories/(${UUID})"`, "g")));
+      const lost = allOnPage(got.tree, page, ["page_url", "id"]);
+      check(lost.length === 0, `${who}: get_person, ${label}: nothing their tree page doesn't say`, lost);
+    }
+    if (got.directory) {
+      const page = await open(n, `/family/${got.directory.id}`);
+      // The page words the generation differently.
+      const lost = allOnPage(got.directory, page, ["page_url", "id", "generation"]);
+      check(lost.length === 0 && got.directory.phone_on_site === true && page.html.includes("555-0101"), `${who}: get_person, ${label}: links to the page that has the phone number`, lost);
+    }
+  }
+  const gone = await open(n, `/family/${id(1, 6)}`);
+  check(gone.missing && (await call(n, "get_person", { id: id(1, 6) })).isError, `${who}: get_person refuses a deactivated person's directory page, as the site does`);
+  const viaTree = await call(n, "get_person", { id: id(4, 5) });
+  check(viaTree.tree?.id === id(4, 5) && viaTree.directory === null, `${who}: their tree entry still opens, without directory details`);
+
+  const history = (kind) => call(n, "search_family_history", { kind, limit: 50 }).then((r) => r.results.map((x) => x.id));
+  same(`${who}: stories = the stories page`, await history("story"), linksOn(await open(n, "/family/stories"), new RegExp(`href="/family/stories/(${UUID})"`, "g")));
+  const timeline = await open(n, "/family/timeline");
+  same(`${who}: events = the timeline`, await history("event"), linksOn(timeline, new RegExp(`"id":"(${UUID})","kind":"event"`, "g")));
+  same(`${who}: photos = the timeline`, await history("photo"), linksOn(timeline, new RegExp(`"id":"(${UUID})","kind":"photo"`, "g")));
+  same(`${who}: people = the tree`, await history("person"), linksOn(await open(n, "/family/tree"), new RegExp(`"id":"(${UUID})","displayName"`, "g")));
+  const regatta = await call(n, "search_family_history", { query: "regatta" });
+  same(`${who}: one search across kinds`, regatta.results.map((r) => r.id), [id(5, 1), id(6, 1)]);
+}
+
+// ---- What no tool ever says, to anyone
+const said = everything.join("\n");
+for (const secret of ["booking-notes-text", "reminder-notes-text", "video-description-text", "video-transcript-text", "trust-document-title",
+  "555-0101", "555-0102", "p43-1@test.local\",\"b", "1901-02-03", "1970-06-07", "Not archival"]) {
+  check(!said.includes(secret), `no tool says "${secret}"`);
+}
+check(!/token=|signedURL/.test(said), "no signed file links");
+
+// ---- Audit: one row per call, right person, right agent
+const calls = everything.length;
+check(Number(sql("select count(*) from agent_tool_calls")) === calls && sql("select count(distinct tool) from agent_tool_calls") === "8", `one audit row per call (${calls})`, sql("select tool, count(*) from agent_tool_calls group by 1"));
+check(sql(`select count(*) from agent_tool_calls where client_id <> '${id("e", 1)}' or args_hash is null`) === "0", "every row names the agent and hashes the arguments");
+check(Number(sql("select count(*) from agent_tool_calls where status = 'refused'")) > 0, "refusals are recorded as refused");
+
+// ---- Tokens that must not work
+const status = async (t) => (await rpc(t, "tools/list")).status;
+check(await status(agentToken(1, { aud: "authenticated" })) === 401, "wrong audience: 401");
+check(await status(browserToken(1)) === 401, "browser token: 401");
+check(await status(agentToken(6)) === 401, "deactivated person: 401");
+const direct = async (t, path) => (await fetch(`${SUPABASE}/rest/v1/${path}`, { headers: { authorization: `Bearer ${t}`, apikey: "x" } })).json();
+for (const table of ["trust_documents", "trust_managers", "trust_document_pages", "personal_finance_documents", "personal_finance_shares", "personal_finance_events"]) {
+  const r = await direct(agentToken(1), `${table}?select=*`);
+  check(Array.isArray(r) && r.length === 0, `agent straight to the database: ${table} is empty`, r);
+}
+check((await direct(browserToken(1), "trust_documents?select=id")).length === 1, "the same person's browser does read the trust document");
+check((await direct(agentToken(6), "properties?select=id")).length === 0, "deactivated person's agent, straight to the database: nothing");
+check((await direct(agentToken(1), "properties?select=id")).length > 0, "connected agent, straight to the database: properties");
+sql(`delete from auth.sessions where id = '${id("b", 1)}'`); // what Disconnect does
+check(await status(agentToken(1)) === 401, "disconnected agent: 401");
+for (const table of ["properties", "profiles", "bookings", "stories", "agent_tool_calls"]) {
+  check((await direct(agentToken(1), `${table}?select=*`)).length === 0, `disconnected agent, straight to the database: no ${table}`);
+}
+check(!(await open(1, "/properties")).missing && (await direct(browserToken(1), "properties?select=id")).length > 0, "their own browser carries on");
+
+console.log(`${count} checks, ${failed ? `${failed} FAILED` : "ALL PASSED"}`);
+process.exit(failed ? 1 : 0);

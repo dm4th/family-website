@@ -31,6 +31,14 @@ const STATUS_LABEL: Record<CallRow["status"], string> = {
 /** Plain English for each tool, so the log reads as a list of things done. */
 const TOOL_LABEL: Record<string, string> = {
   whoami: "Checked who it's signed in as",
+  list_properties: "Listed the properties",
+  get_property: "Read a property's page",
+  search_how_to: "Searched the property how-tos",
+  get_calendar: "Read the calendar",
+  get_availability: "Checked which dates are free",
+  search_directory: "Searched the family directory",
+  get_person: "Read about someone in the family",
+  search_family_history: "Searched the family history",
 };
 
 function when(iso: string | null, withTime = false): string {
@@ -92,7 +100,7 @@ export function ConnectedAgents({
                   triggerSize="default"
                   destructive
                   title={`Disconnect ${agent.name}?`}
-                  description={`${agent.name} will be disconnected from the family site. Any access it already has ends within an hour. You can connect it again later from the agent app.`}
+                  description={`${agent.name} will be disconnected from the family site. Its access ends right away. You can connect it again later from the agent app.`}
                   confirmLabel="Disconnect"
                   pendingLabel="Disconnecting…"
                   successMessage={`${agent.name} is disconnected.`}
