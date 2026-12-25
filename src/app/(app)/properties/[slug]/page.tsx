@@ -10,6 +10,8 @@ import {
   groupContacts,
   type ContactRow,
 } from "@/lib/properties";
+import { fetchStayOptions, type StayOption } from "@/lib/calendar";
+import { formatStayRange } from "@/lib/dates";
 import { resolveViewer } from "@/lib/guest";
 import { Markdown } from "@/components/markdown";
 import { AddPhotosModal } from "@/components/add-photos-modal";
@@ -109,16 +111,33 @@ export default async function PropertyDetailPage({
   // Guest grants for this property — members/admins only (RLS hides this list
   // from guests anyway, and we don't render the panel for them).
   let guestGrants: GuestGrantRow[] = [];
+  let stayOptions: StayOption[] = [];
   if (!isGuest) {
     const { data: grantRows } = await supabase
       .from("property_guests")
-      .select("profile_id, profiles:profile_id ( full_name, email )")
+      .select(
+        `profile_id, booking_id, profiles:profile_id ( full_name, email ),
+         bookings:booking_id ( start_date, end_date, status )`,
+      )
       .eq("property_id", property.id);
+    stayOptions = await fetchStayOptions(supabase, property.id);
     guestGrants = (grantRows ?? []).map((r) => {
       const p = r.profiles as unknown as
         | { full_name: string | null; email: string }
         | null;
+      const stay = r.bookings as unknown as
+        | { start_date: string; end_date: string; status: string }
+        | null;
+      const called = stay?.status === "cancelled" || stay?.status === "declined";
       return {
+        stay:
+          r.booking_id && stay
+            ? {
+                id: r.booking_id as string,
+                propertyId: property.id,
+                label: `${formatStayRange(stay.start_date, stay.end_date)}${called ? ` · ${stay.status}` : ""}`,
+              }
+            : null,
         profileId: r.profile_id as string,
         fullName: p?.full_name ?? null,
         email: p?.email ?? "—",
@@ -492,6 +511,7 @@ export default async function PropertyDetailPage({
                 propertySlug={property.slug}
                 propertyName={property.name}
                 guests={guestGrants}
+                stays={stayOptions}
               />
             </LedgerPanel>
           </section>

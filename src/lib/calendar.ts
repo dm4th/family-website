@@ -5,7 +5,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { ReminderRecurrence } from "@/lib/db/schema";
-import { expandOccurrences } from "@/lib/reminders";
+import { formatStayRange } from "@/lib/dates";
+import { displayName } from "@/lib/display-name";
+import { expandOccurrences, todayIso } from "@/lib/reminders";
 
 export type CalendarWindow = {
   /** YYYY-MM-DD, inclusive. */
@@ -124,4 +126,58 @@ export function fetchPendingBookings(supabase: SupabaseClient) {
     )
     .eq("status", "pending")
     .order("start_date", { ascending: true });
+}
+
+export type MyStayRow = {
+  id: string;
+  property_id: string;
+  start_date: string;
+  end_date: string;
+  status: "approved" | "pending";
+};
+
+/** The stays a guest is on: property, dates and status, nothing else. */
+export function fetchMyStays(supabase: SupabaseClient) {
+  return supabase.rpc("my_stays");
+}
+
+/** A stay a host can link a guest to. */
+export type StayOption = { id: string; propertyId: string; label: string };
+
+type StayRow = {
+  id: string;
+  property_id: string;
+  start_date: string;
+  end_date: string;
+  status: string;
+  profiles: { full_name: string | null } | null;
+};
+
+/**
+ * Current and upcoming stays, for the "Which stay?" pickers. For members and
+ * admins: the labels name who booked.
+ */
+export async function fetchStayOptions(
+  supabase: SupabaseClient,
+  propertyId?: string,
+): Promise<StayOption[]> {
+  let query = supabase
+    .from("bookings")
+    .select(
+      "id, property_id, start_date, end_date, status, profiles:requested_by ( full_name )",
+    )
+    .in("status", ["approved", "pending"])
+    .gt("end_date", todayIso())
+    .order("start_date", { ascending: true });
+  if (propertyId) query = query.eq("property_id", propertyId);
+  const { data } = await query;
+  return ((data ?? []) as unknown as StayRow[]).map((b) => ({
+    id: b.id,
+    propertyId: b.property_id,
+    label: [
+      formatStayRange(b.start_date, b.end_date),
+      displayName(b.profiles?.full_name),
+      ...(b.status === "pending" ? ["awaiting approval"] : []),
+    ].join(" · "),
+  }));
 }

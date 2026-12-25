@@ -1,7 +1,7 @@
 // Calendar tools (PRD 43 s1b), through the calendar pages' own reads.
 //
 // Members see every stay, as on the site. A guest sees the stays they are on
-// (RLS) and, for a property they can visit, which dates are taken: no names,
+// (my_stays()) and, for a property they can visit, which dates are taken: no names,
 // guest counts or notes (PRD 15). Members get reminder
 // notes, as on a property's calendar page. Booking notes come
 // only with a pending request, and only to the people who can approve it, as
@@ -15,11 +15,13 @@ import {
   fetchCalendarBookings,
   fetchCalendarProperty,
   fetchCalendarReminders,
+  fetchMyStays,
   fetchPendingBookings,
   reminderDates,
   type CalendarBookingRow,
   type CalendarReminderRow,
   type CalendarWindow,
+  type MyStayRow,
   type PendingBookingRow,
 } from "@/lib/calendar";
 import type { PeakPeriodRange } from "@/lib/db/schema";
@@ -84,10 +86,14 @@ export const getCalendar = defineTool({
     const window = range(args.from, args.to, covers, todayIso());
     const only = args.property ? await resolveProperty(ctx, args.property) : null;
 
-    const [propertiesRes, bookingsRes, remindersRes] = await Promise.all([
+    const isGuest = ctx.role === "guest";
+
+    const [propertiesRes, staysRes, remindersRes] = await Promise.all([
       fetchProperties(ctx.supabase, { includeInactive: true }),
-      fetchCalendarBookings(ctx.supabase, window),
-      fetchCalendarReminders(ctx.supabase),
+      isGuest
+        ? fetchMyStays(ctx.supabase)
+        : fetchCalendarBookings(ctx.supabase, window),
+      isGuest ? null : fetchCalendarReminders(ctx.supabase),
     ]);
     const byId = new Map(
       rows<PropertyListRow>(propertiesRes).map((p) => [
@@ -95,9 +101,9 @@ export const getCalendar = defineTool({
         { slug: p.slug, name: p.name },
       ]),
     );
-    const isGuest = ctx.role === "guest";
-
-    const stays = rows<CalendarBookingRow>(bookingsRes)
+    // A guest's rows carry no more than this; a member's name who booked.
+    const stays = rows<MyStayRow & Partial<CalendarBookingRow>>(staysRes)
+      .filter((b) => b.start_date <= window.end && b.end_date >= window.start)
       .filter((b) => !only || b.property_id === only.id)
       .map((b) => ({
         id: b.id,
@@ -113,7 +119,7 @@ export const getCalendar = defineTool({
               guest_count: b.guest_count,
             }),
       }));
-    const reminders = rows<CalendarReminderRow>(remindersRes)
+    const reminders = (remindersRes ? rows<CalendarReminderRow>(remindersRes) : [])
       .filter((r) => !only || r.property_id === only.id)
       .flatMap((r) =>
         reminderDates(r, window).map((date) => ({

@@ -177,15 +177,16 @@ declare k text; seen int[];
 begin
   foreach k in array array['browser', 'agent'] loop
     perform pg_temp.be(3, k);
-    select array_agg(right(id::text, 1)::int order by id) into seen from public.bookings;
-    perform pg_temp.t(k || ': a guest reads the stay their grant was made for, only', seen = array[1]);
+    select array_agg(right(id::text, 1)::int order by id) into seen from public.my_stays();
+    perform pg_temp.t(k || ': a guest sees the stay their grant was made for, only', seen = array[1]);
+    perform pg_temp.t(k || ': and no booking row', not exists (select 1 from public.bookings));
     perform pg_temp.t(k || ': and no other person''s profile', (select count(*) = 1 from public.profiles));
     perform pg_temp.be(4, k);
-    perform pg_temp.t(k || ': no grant, no stay', not exists (select 1 from public.bookings));
+    perform pg_temp.t(k || ': no grant, no stay', not exists (select 1 from public.my_stays()));
     perform pg_temp.be(5, k);
-    perform pg_temp.t(k || ': an expired grant, no stay', not exists (select 1 from public.bookings));
+    perform pg_temp.t(k || ': an expired grant, no stay', not exists (select 1 from public.my_stays()));
     perform pg_temp.be(7, k);
-    perform pg_temp.t(k || ': a grant naming a stay at another property, no stay', not exists (select 1 from public.bookings));
+    perform pg_temp.t(k || ': a grant naming a stay at another property, no stay', not exists (select 1 from public.my_stays()));
   end loop;
   perform pg_temp.off();
   perform pg_temp.be(1, 'browser');
@@ -194,7 +195,7 @@ begin
   perform pg_temp.be(3, 'browser');
   update public.bookings set status = 'cancelled' where id = pg_temp.id('3', 1);
   perform pg_temp.off();
-  perform pg_temp.t('a guest can read their stay but not change it',
+  perform pg_temp.t('a guest can see their stay but not change it',
     (select status = 'approved' from public.bookings where id = pg_temp.id('3', 1)));
 end $$;
 

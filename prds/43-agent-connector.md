@@ -77,7 +77,7 @@ Every tool is annotated with `readOnlyHint` / `destructiveHint`. Destructive too
 | **Finances** *(slice 4)* | see "Finance tooling scope" | the owner, plus people the owner has shared with, as on the site |
 | **Trust documents** *(slice 5, replaces PRD 07)* | `list_trust_documents`, `search_trust`, `get_trust_document_text` (audited, with confirmation). They serve [40](40-trust-document-vault.md) slice 5's approved summaries and facts plus page text. | people with a PRD 40 grant or managers, as on the site. **Agents need a separate, unticked per-agent trust opt-in** at consent (strong session), the same shape as finance. Every read lands in `trust_document_events` |
 
-**Guest calendar rule (built in s1b).** A guest reads a booking if they requested it, or if their own current `property_guests` grant was made for it (`booking_id`), at that same property. See Slice 1b below for what still has to record `booking_id`.
+**Guest calendar rule (built in s1b, finished in s1c).** A guest sees the stays they requested and the stay their own current `property_guests` grant names (`booking_id`), at that same property, through `my_stays()`: property, dates and status. They read no booking row they didn't request.
 
 ## Monolith vs. separate connectors
 
@@ -248,7 +248,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Migration** [20261225000001_agent_disconnect_and_guest_stays.sql](../supabase/migrations/20261225000001_agent_disconnect_and_guest_stays.sql):
   - `agent_session_ok()`: true for a token with no `client_id`; for an agent's, true only while its session exists for that member and client. `is_active()` and `is_admin()` require it, and `agent_token_live()` is now "has a `client_id`, and is active". **Disconnect and deactivation therefore apply to every table and storage bucket at once.**
   - The older "active only" policies call `(select is_active())`, as the newer ones do, so it runs once per statement.
-  - The guest calendar rule above.
+  - The guest calendar rule, since replaced by s1c's `my_stays()`.
 
 **Decisions made during build**
 - **Wi-Fi passwords and door, gate and alarm codes go to the agent** (Dan, 2026-12-25). `get_property` and `search_how_to` return the page's text in full.
@@ -259,7 +259,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Cost**, on 20,000 photo rows: 133 ms on the old policies, 68 ms (browser) and 73 ms (agent) on the new ones. The extra check is about 10 to 20 µs per call, and the subselect makes it one call per statement.
 - **Still answers a disconnected token:** a few `security definer` functions that only tell a caller about themselves (such as `has_verified_authenticator()`). Signed file links already handed out run to their own expiry.
 
-**How guest invites tie to bookings (checked during build).** They don't yet. `property_guests.booking_id` exists but nothing in the app sets it, and an invitation records only the property. So the rule is right and tested, but `get_calendar` returns no stays for a guest until a host can say which stay the invitation is for. A grant is one row per guest per property, so it can name one stay at a time.
+**How guest invites tie to bookings.** `property_guests.booking_id` names the stay. Hosts set it from s1c on (below). A grant is one row per guest per property, so it names one stay at a time.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint .` and `next build` pass.
@@ -270,8 +270,29 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Rollout:** apply the migration, then deploy. The live app keeps working in between: it calls the same functions, and browser sessions get the same answers. The new Disconnect wording ("Its access ends right away") relies on the migration.
 
 **Open follow-ups**
-- Let a host pick the stay when inviting a guest, which sets `booking_id`, and show the guest "Your stay" on the property's calendar page.
+- ~~Let a host pick the stay when inviting a guest.~~ Built in s1c.
 - Arguments the MCP SDK rejects (a malformed id, say) never reach a tool, so they aren't audited. Slice 2 decides whether refused attempts should be.
+
+### Slice 1c (built 2026-12-25): which stay a guest is on
+
+**What shipped**
+- **"Which stay?"**, optional, wherever a guest is invited: the property page's Add a Guest form, `/invite` and `/admin`. It lists that property's current and upcoming stays, approved or awaiting approval, by dates and who booked. One control: [stay-select.tsx](../src/components/stay-select.tsx); one list: `fetchStayOptions()`.
+- **Pick a Stay / Change Stay** beside each guest on the property page, so a returning guest can be moved to their next stay.
+- **"Your stay"** on the guest's calendar page: arrive and leave dates, and whether they're still waiting for approval. The connector's `get_calendar` gives a guest the same.
+- **Migration** [20261226000001_guest_stay.sql](../supabase/migrations/20261226000001_guest_stay.sql): `invitations.grant_booking_id`, which `handle_new_user()` carries to the grant; members and admins may update `booking_id` on a grant and nothing else; a stay must be at the grant's own property; `my_stays()`.
+
+**Decisions made during build**
+- **A guest never reads the booking row.** It also holds the host's name, notes and guest count, which PRD 15 keeps from guests. `my_stays()` returns property, dates and status, the same approach as `property_busy_ranges()`.
+- **Any member can link a guest to any stay at the property**, the same trust as adding the guest.
+- A cancelled or declined stay disappears for the guest. Their access to the property stays until someone revokes it.
+
+**Verification:** `supabase/tests/prd43-s1c.sql` (23 checks), `prd43-s1b.sql` (52) and the parity run (222) pass; the other suites print the same results as before; the picker, the invite forms and the guest's page were walked in a browser on desktop and phone sizes against a scratch database.
+
+**Rollout:** after s1b. Apply the migration, then deploy: the new pages need the new column and `my_stays()`.
+
+**Open follow-ups**
+- One stay per guest per property. A guest with two upcoming stays sees only the one picked.
+- The invitation email doesn't mention the dates.
 
 ## Open follow-ups
 

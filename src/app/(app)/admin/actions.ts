@@ -421,6 +421,8 @@ export async function createInvitation(
       token: randomUUID(),
       expires_at: expiresAt,
       grant_property_id: role === "guest" ? grantPropertyId : null,
+      grant_booking_id:
+        role === "guest" ? readText(formData, "booking_id") : null,
       relation_to_inviter: relationToInviter,
       relation_note: relationNote,
     });

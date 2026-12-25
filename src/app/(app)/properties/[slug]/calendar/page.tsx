@@ -9,9 +9,16 @@ import {
   calendarWindow,
   fetchBusyRanges,
   fetchCalendarProperty,
+  fetchMyStays,
   reminderDates,
+  type MyStayRow,
 } from "@/lib/calendar";
-import { formatPeakWindow, formatStayRange } from "@/lib/dates";
+import {
+  formatLongDate,
+  formatPeakWindow,
+  formatStayRange,
+} from "@/lib/dates";
+import { todayIso } from "@/lib/reminders";
 import {
   Eyebrow,
   LedgerPanel,
@@ -70,7 +77,14 @@ export default async function PropertyCalendarPage({
   // so a guest can't probe a non-granted property's schedule.
   const viewer = await resolveViewer();
   if (viewer?.isGuest) {
-    const { data: busy } = await fetchBusyRanges(supabase, property.id);
+    const [{ data: busy }, { data: mine }] = await Promise.all([
+      fetchBusyRanges(supabase, property.id),
+      fetchMyStays(supabase),
+    ]);
+    const today = todayIso();
+    const myStays = ((mine ?? []) as MyStayRow[]).filter(
+      (s) => s.property_id === property.id && s.end_date >= today,
+    );
     const busyBands: CalendarBand[] = (
       (busy ?? []) as { start_date: string; end_date: string }[]
     ).map((r, i) => ({
@@ -96,6 +110,24 @@ export default async function PropertyCalendarPage({
             </Button>
           }
         />
+        {myStays.length > 0 && (
+          <LedgerPanel className="px-5 py-6 sm:px-6 sm:py-7">
+            <Eyebrow className="mb-1">Your stay</Eyebrow>
+            <ul className="flex flex-col gap-2">
+              {myStays.map((s) => (
+                <li key={s.id} className="text-base text-foreground">
+                  Arrive {formatLongDate(s.start_date)}, leave{" "}
+                  {formatLongDate(s.end_date)}
+                  {s.status === "pending" && (
+                    <span className="block text-sm text-foreground-muted">
+                      These dates are still waiting for approval.
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </LedgerPanel>
+        )}
         <LedgerPanel className="px-5 py-6 sm:px-6 sm:py-7">
           <Eyebrow className="mb-1">Availability</Eyebrow>
           <p className="mb-5 text-sm text-foreground-muted">

@@ -14,6 +14,11 @@ import { createClient } from "@/lib/supabase/server";
 // a clean error + so the deferred-invite path never runs for a guest caller).
 // ============================================================================
 
+/** The picked stay, or null for "No particular stay". */
+function readStay(value: FormDataEntryValue | null): string | null {
+  return typeof value === "string" && value ? value : null;
+}
+
 type MemberContext = {
   supabase: Awaited<ReturnType<typeof createClient>>;
   userId: string;
@@ -72,6 +77,8 @@ export async function grantGuestAccess(
       return { status: "error", message: "Please enter a valid email." };
     }
 
+    const bookingId = readStay(formData.get("booking_id"));
+
     // Does this email already have a profile?
     const { data: existing } = await supabase
       .from("profiles")
@@ -84,12 +91,13 @@ export async function grantGuestAccess(
         property_id: propertyId,
         profile_id: existing.id,
         granted_by: userId,
+        booking_id: bookingId,
       });
       if (error) {
         if (/duplicate key/i.test(error.message)) {
           return {
             status: "error",
-            message: `${email} already has access to this property.`,
+            message: `${email} already has access to this property. To link them to a stay, use the button beside their name.`,
           };
         }
         return { status: "error", message: error.message };
@@ -110,6 +118,7 @@ export async function grantGuestAccess(
       token: randomUUID(),
       expires_at: expiresAt,
       grant_property_id: propertyId,
+      grant_booking_id: bookingId,
     });
     if (invErr) {
       if (/duplicate key/i.test(invErr.message)) {
@@ -140,6 +149,34 @@ export async function grantGuestAccess(
       message: err instanceof Error ? err.message : "Unknown error",
     };
   }
+}
+
+/**
+ * Set, change or clear the stay a guest is on. RLS lets only members and admins
+ * do it, and only to a stay at this same property.
+ */
+export async function setGuestStay(
+  propertyId: string,
+  profileId: string,
+  slug: string,
+  bookingId: string,
+): Promise<{ error?: string }> {
+  const { supabase } = await requireMember();
+  const { data, error } = await supabase
+    .from("property_guests")
+    .update({ booking_id: readStay(bookingId) })
+    .eq("property_id", propertyId)
+    .eq("profile_id", profileId)
+    .select("profile_id");
+  if (error) {
+    console.error("[guests] set stay failed", error.code, error.message);
+    return { error: "Couldn't save the stay. Refresh the page and try again." };
+  }
+  if (!data?.length) {
+    return { error: "This guest no longer has access to the property." };
+  }
+  revalidatePath(`/properties/${slug}`);
+  return {};
 }
 
 /** Revoke a guest's access to a property. Any member/admin may revoke. */

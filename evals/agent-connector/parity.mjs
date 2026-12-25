@@ -55,6 +55,7 @@ async function rpc(token, method, params = {}) {
   try { json = JSON.parse(text.match(/^data: (.*)$/m)?.[1] ?? text); } catch {}
   return { status: res.status, result: json?.result, text };
 }
+const direct = async (t, path) => (await fetch(`${SUPABASE}/rest/v1/${path}`, { headers: { authorization: `Bearer ${t}`, apikey: "x" } })).json();
 const everything = []; // every tool answer, for the "never says" checks
 async function call(n, name, args = {}) {
   const { result, text } = await rpc(agentToken(n), "tools/call", { name, arguments: args });
@@ -150,6 +151,8 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     same("guest: get_calendar is the stay they're on", cal.stays.map((s) => s.id), [id(3, 1)]);
     check(!("reminders" in cal) && !JSON.stringify(cal.stays).match(/booked_by|guest_count/), "guest: no reminders, names or counts", cal);
     const busy = await open(n, "/properties/p43-one/calendar");
+    check(busy.html.includes("Your stay") && !/booking-notes-text|Mia/.test(busy.html), "guest: the property's calendar page shows their stay, not the booker or notes");
+    check((await direct(browserToken(n), "bookings?select=*")).length === 0 && (await direct(agentToken(n), "bookings?select=*")).length === 0, "guest: reads no booking row directly");
     const avail = await call(n, "get_availability", { property: "p43-one", ...whole });
     const onPage = linksOn(busy, /"startIso":"([\d-]+)"/g).filter((d) => d <= whole.to);
     same("guest: get_availability = the availability page", avail.booked.map((b) => b.start_date), onPage);
@@ -277,7 +280,6 @@ const status = async (t) => (await rpc(t, "tools/list")).status;
 check(await status(agentToken(1, { aud: "authenticated" })) === 401, "wrong audience: 401");
 check(await status(browserToken(1)) === 401, "browser token: 401");
 check(await status(agentToken(6)) === 401, "deactivated person: 401");
-const direct = async (t, path) => (await fetch(`${SUPABASE}/rest/v1/${path}`, { headers: { authorization: `Bearer ${t}`, apikey: "x" } })).json();
 for (const table of ["trust_documents", "trust_managers", "trust_document_pages", "personal_finance_documents", "personal_finance_shares", "personal_finance_events"]) {
   const r = await direct(agentToken(1), `${table}?select=*`);
   check(Array.isArray(r) && r.length === 0, `agent straight to the database: ${table} is empty`, r);

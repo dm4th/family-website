@@ -78,7 +78,7 @@ PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
   evals/agent-connector/parity.sh
 ```
 
-Expect `ALL PASSED` (220 checks), in under a minute. `SKIP_BUILD=1` reuses the
+Expect `ALL PASSED` (222 checks), in under a minute. `SKIP_BUILD=1` reuses the
 last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
 
 The slice's database rules have their own suite:
@@ -87,6 +87,8 @@ The slice's database rules have their own suite:
 supabase/tests/scratch-db.sh s1b
 psql -d s1b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s1b.sql
 ```
+
+`supabase/tests/prd43-s1c.sql` covers the stay a guest is on, the same way.
 
 `scratch-db.sh` builds a database from the migrations for any suite in
 `supabase/tests` written for a full schema.
