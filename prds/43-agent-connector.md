@@ -271,6 +271,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Open follow-ups**
 - ~~Let a host pick the stay when inviting a guest.~~ Built in s1c.
+- **Slice 2, before agents can request stays:** `get_availability` should return the property's status, so free dates at a home in maintenance or retired don't read as bookable (review of PR #81).
 - Arguments the MCP SDK rejects (a malformed id, say) never reach a tool, so they aren't audited. Slice 2 decides whether refused attempts should be.
 
 ### Slice 1c (PR #82, built 2026-12-25): which stay a guest is on
