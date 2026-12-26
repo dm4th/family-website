@@ -1,33 +1,7 @@
 // Parity (PRD 43 s1b): for a guest, a member, a property admin and a site admin,
 // each tool returns what that person's browser shows, compared by id against the
 // site's own rendered pages, and nothing the pages leave out. Run by parity.sh.
-import { createPrivateKey, sign } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-
-const { privateJwk } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.url)));
-const key = createPrivateKey({ key: privateJwk, format: "jwk" });
-const BASE = process.env.BASE ?? "http://127.0.0.1:3043";
-const SUPABASE = "http://127.0.0.1:54321";
-const DB = process.env.PARITY_DB;
-const id = (kind, n) => `43000000-0000-0000-${String(kind).padStart(4, "0")}-${String(n).padStart(12, "0")}`;
-const now = Math.floor(Date.now() / 1000);
-const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-const sql = (q) => execFileSync("psql", ["-d", DB, "-Atc", q], { encoding: "utf8" }).trim();
-
-function jwt(claims) {
-  const body = `${b64({ alg: "ES256", typ: "JWT", kid: "k1" })}.${b64({
-    role: "authenticated", is_anonymous: false, iss: `${SUPABASE}/auth/v1`, iat: now, exp: now + 3600, aal: "aal1", ...claims,
-  })}`;
-  return `${body}.${sign("sha256", Buffer.from(body), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
-}
-const agentToken = (n, over = {}) =>
-  jwt({
-    sub: id(1, n), email: `p43-${n}@test.local`, session_id: id("b", n), client_id: id("e", 1),
-    aud: ["authenticated", "mathieson-family-connector"], amr: [{ method: "oauth_provider/authorization_code", timestamp: now }], ...over,
-  });
-const browserToken = (n) =>
-  jwt({ sub: id(1, n), email: `p43-${n}@test.local`, session_id: id("c", n), aud: "authenticated", amr: [{ method: "otp", timestamp: now }] });
+import { BASE, SUPABASE, agentToken, browserToken, cookie, id, rpc, sql } from "./stack.mjs";
 
 let failed = 0, count = 0;
 function check(ok, name, extra) {
@@ -41,20 +15,6 @@ function same(name, tool, page) {
   check(JSON.stringify(a) === JSON.stringify(b), `${name} (${a.length})`, { tool: a, page: b });
 }
 
-async function rpc(token, method, params = {}) {
-  const res = await fetch(`${BASE}/api/mcp`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json", accept: "application/json, text/event-stream",
-      "mcp-protocol-version": "2025-06-18", authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  const text = await res.text();
-  let json = null;
-  try { json = JSON.parse(text.match(/^data: (.*)$/m)?.[1] ?? text); } catch {}
-  return { status: res.status, result: json?.result, text };
-}
 const direct = async (t, path) => (await fetch(`${SUPABASE}/rest/v1/${path}`, { headers: { authorization: `Bearer ${t}`, apikey: "x" } })).json();
 const everything = []; // every tool answer, for the "never says" checks
 async function call(n, name, args = {}) {
@@ -68,14 +28,7 @@ async function call(n, name, args = {}) {
 
 /** A page as this person's browser gets it: HTML plus React's data, unescaped. */
 async function open(n, path) {
-  const token = browserToken(n);
-  const session = { access_token: token, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: now + 3600, user: { id: id(1, n) } };
-  const value = `base64-${b64(session)}`;
-  const size = 3180;
-  const cookies = value.length <= size
-    ? [`sb-127-auth-token=${value}`]
-    : Array.from({ length: Math.ceil(value.length / size) }, (_, i) => `sb-127-auth-token.${i}=${value.slice(i * size, (i + 1) * size)}`);
-  const res = await fetch(BASE + path, { headers: { cookie: cookies.join("; ") } });
+  const res = await fetch(BASE + path, { headers: { cookie: cookie(n) } });
   const html = (await res.text())
     .replace(/\\"/g, '"').replace(/\\n/g, "\n").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/<!-- -->/g, "");
   return { status: res.status, url: res.url.slice(BASE.length), html, missing: res.status === 404 || html.includes("NEXT_HTTP_ERROR_FALLBACK;404") };
@@ -89,6 +42,7 @@ const DAY = (d) => sql(`select current_date + ${d}`);
 const window = sql(`select (date_trunc('month', current_date) - interval '6 months')::date || ' ' || (date_trunc('month', current_date) + interval '7 months' - interval '1 day')::date`).split(" ");
 const whole = { from: window[0], to: window[1] };
 
+const BOOKING_TOOLS = ["request_booking", "cancel_my_booking", "approve_booking", "decline_booking"];
 const FAMILY_TOOLS = ["list_pending_requests", "search_directory", "get_person", "search_family_history"];
 const EVERYONE_TOOLS = ["whoami", "list_properties", "get_property", "search_how_to", "get_calendar", "get_availability"];
 
@@ -113,8 +67,8 @@ const PEOPLE = { guest: 3, member: 1, "property admin": 9, "site admin": 2 };
 for (const [who, n] of Object.entries(PEOPLE)) {
   const guest = who === "guest";
   const tools = (await rpc(agentToken(n), "tools/list")).result.tools;
-  same(`${who}: tool list`, tools.map((t) => t.name), guest ? EVERYONE_TOOLS : [...EVERYONE_TOOLS, ...FAMILY_TOOLS]);
-  check(tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations?.openWorldHint === false), `${who}: every tool is read-only`);
+  same(`${who}: tool list`, tools.map((t) => t.name), guest ? EVERYONE_TOOLS : [...EVERYONE_TOOLS, ...FAMILY_TOOLS, ...BOOKING_TOOLS]);
+  check(tools.every((t) => t.annotations?.readOnlyHint === !BOOKING_TOOLS.includes(t.name) && Boolean(t.annotations?.destructiveHint) === BOOKING_TOOLS.includes(t.name) && t.annotations?.openWorldHint === false), `${who}: every tool says whether it changes anything`);
 
   // ---- Properties
   const list = (await call(n, "list_properties")).properties;

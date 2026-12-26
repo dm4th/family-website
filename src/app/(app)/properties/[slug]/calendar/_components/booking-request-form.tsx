@@ -31,6 +31,8 @@ type Props = {
   peakRanges: PeakRange[];
   /** Stored bookings with exclusive endIso (DB end_date, the checkout day). */
   pendingBands: { startIso: string; endIso: string }[];
+  /** In maintenance, every request waits for an admin. */
+  inMaintenance: boolean;
 };
 
 // `selection` mirrors the calendar's two-tap state: `start` (arrive) is set on
@@ -107,6 +109,7 @@ export function BookingRequestForm({
   maxGuests,
   peakRanges,
   pendingBands,
+  inMaintenance,
 }: Props) {
   const action = createBookingRequest.bind(null, propertyId);
   const [state, formAction, isPending] = useActionState(action, initial);
@@ -267,7 +270,13 @@ export function BookingRequestForm({
           />
         </Field>
 
-        {needsApproval && (
+        {inMaintenance && (
+          <p className="text-sm text-foreground-muted">
+            This property is in maintenance, so any request will wait for an
+            admin to approve it.
+          </p>
+        )}
+        {needsApproval && !inMaintenance && (
           <p className="text-sm text-foreground-muted">
             These dates fall in a peak window, so the request will sit pending
             until a property admin approves.

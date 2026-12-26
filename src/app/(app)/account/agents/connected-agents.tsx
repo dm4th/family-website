@@ -18,7 +18,7 @@ export type CallRow = {
   id: string;
   agent: string;
   tool: string;
-  status: "ok" | "error" | "refused";
+  status: "ok" | "error" | "refused" | "preview" | "repeat";
   at: string;
 };
 
@@ -26,6 +26,8 @@ const STATUS_LABEL: Record<CallRow["status"], string> = {
   ok: "Done",
   error: "Didn't work",
   refused: "Not allowed",
+  preview: "Preview only, nothing changed",
+  repeat: "Already done, nothing changed",
 };
 
 /** Plain English for each tool, so the log reads as a list of things done. */
@@ -37,6 +39,10 @@ const TOOL_LABEL: Record<string, string> = {
   get_calendar: "Read the calendar",
   get_availability: "Checked which dates are free",
   list_pending_requests: "Read the requests waiting for approval",
+  request_booking: "Requested a stay",
+  cancel_my_booking: "Cancelled your stay",
+  approve_booking: "Approved a booking request",
+  decline_booking: "Declined a booking request",
   search_directory: "Searched the family directory",
   get_person: "Read about someone in the family",
   search_family_history: "Searched the family history",

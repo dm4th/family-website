@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. Slices 2 to 5 are still to build; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a in progress (PR #83)**: booking tools, built and tested, waiting for its Claude Security scan. Slices 2b to 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -23,7 +23,7 @@ Family members are starting to use **personal AI agents**: Dad uses **Muse** (Me
 **Because parity means an agent can do anything its user can, these become the safety net:**
 - **Every call is audited** with the agent's `client_id`.
 - **Writes are labelled** so clients prompt before them.
-- **Destructive acts are two-step.**
+- **Every write is two-step**: a preview, then the same call with a one-time confirmation (widened from destructive acts only; Dan, 2026-12-26).
 - Results are **structured data, never prose instructions**, to limit prompt injection from wiki and story text other people wrote.
 - The user can see and **disconnect** every agent.
 
@@ -63,7 +63,7 @@ This connector serves that material through read tools. The site hosts **no Q&A 
 
 ## Tools
 
-Every tool is annotated with `readOnlyHint` / `destructiveHint`. Destructive tools (cancel, decline, delete) return a preview plus a confirm token, and a second call confirms.
+Every tool is annotated with `readOnlyHint` / `destructiveHint`. **Every tool that changes something returns a preview plus a confirm token, and a second call confirms.** An agent can make both calls itself: the preview gives its person a chance to be asked, and doesn't prove they were. What the site guarantees is that nothing changes on the first call, that the second does only what the first described, once, and that it's logged.
 
 | Group | Tools | Who |
 |---|---|---|
@@ -108,8 +108,8 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 
 ## Audit and control
 
-- **`agent_tool_calls`** is append-only, with insert and owner-select policies only. Each row records the profile, `client_id`, tool, an argument hash, result status and timestamp.
-- Site admins can read **summary counts only** (calls per day). The details stay with the user. Writes also appear in `revisions`, marked "via agent".
+- **`agent_tool_calls`** is append-only, with insert and owner-select policies only. Each row records the profile, `client_id`, tool, an argument hash, result status and timestamp. The statuses are `ok`, `preview`, `repeat` (already done, nothing changed), `refused` and `error`.
+- Site admins can read **summary counts only** (calls per day). The details stay with the user. Writes also appear in `revisions`, with the agent's id and name (`via_client_id`, `via_agent`).
 - The **Connected Agents** page (user menu) shows each agent with when it was connected and last used, the user's own call log, and a **Disconnect** button that revokes the agent's sessions.
 
 ## Build slices
@@ -123,8 +123,10 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
    - The guest-calendar RLS change.
    - Shared query logic is factored out of existing `actions.ts`/page files. **This touches the property and calendar pages, so start after 41 slice 1 has merged** (it also edits the property page), or coordinate with it.
    - `get_property` includes video summaries once 41 slice 2 exists. Until then it returns titles and links.
-3. **Slice 2: writes and booking approval.** `request_booking`, `cancel_my_booking`, wiki edits, and admin booking tools with two-step decline and cancel. **Claude Security plugin scan before shipping.**
-4. **Slice 3: site-admin tools.**
+3. **Slice 2: writes and booking approval**, split in two (2026-12-26). **Claude Security plugin scan before each ships.**
+   - **Slice 2a: bookings.** `request_booking`, `cancel_my_booking`, `approve_booking`, `decline_booking`.
+   - **Slice 2b: wiki edits.** `update_property_how_to`, `add_reminder`, `submit_feedback`.
+4. **Slice 3: site-admin tools**, after 2a and 2b.
 5. **Slice 4: finances**, after 42 slices 1–3 and 44. Adds the consent opt-in box (strong session) and `agent_finance_access`.
 6. **Slice 5: trust documents**, after 40 slices 4–5. Adds the trust opt-in box. **Replaces PRD 07** (Dan, 2026-11-28).
 
@@ -179,7 +181,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **`/api/mcp`** ([src/app/api/mcp/route.ts](../src/app/api/mcp/route.ts)): `mcp-handler` 2.5 (`createMcpHandler` + `withMcpAuth`, `required: true`). Built per request, because the tool list depends on the caller's role. Every tool gets a Supabase client carrying the agent's own bearer JWT ([src/lib/mcp/auth.ts](../src/lib/mcp/auth.ts) `supabaseForToken`), so RLS is the guarantee. No service-role key.
 - **Token verification** (`verifyAgentToken`): signature and expiry through `auth.getClaims()` (Supabase JWKS, cached per instance), then issuer = `<SUPABASE_URL>/auth/v1`, `role = authenticated`, not anonymous, `client_id` and `session_id` present, and **`aud` includes `mathieson-family-connector`**. Then `agent_token_live()` as the agent's own user. Any failure is a generic 401 with `resource_metadata` pointing at the metadata below.
 - **Protected-resource metadata** (RFC 9728) at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/api/mcp`, both naming `<origin>/api/mcp` as the resource and Supabase Auth as the authorization server.
-- **Registry** ([src/lib/mcp/registry.ts](../src/lib/mcp/registry.ts)): `defineTool` (roles, annotations, Zod input, structured JSON output) and `registerTools` (role filter). Every call that reaches a tool writes one audit row; **if the row can't be written the call answers with an error** (fail closed). An unknown tool name or a malformed `tools/call` is rejected by the SDK before any tool runs, and writes nothing. Decide before slice 2 whether refused attempts should be logged too. `openWorldHint: false` on every tool. Server instructions tell the agent results are data, not instructions.
+- **Registry** ([src/lib/mcp/registry.ts](../src/lib/mcp/registry.ts)): `defineTool` (roles, annotations, Zod input, structured JSON output) and `registerTools` (role filter). Every call that reaches a tool writes one audit row; **if the row can't be written the call answers with an error** (fail closed). An unknown tool name or a malformed `tools/call` is rejected by the SDK before any tool runs, and writes nothing. Slice 2a decided to leave it that way (see there). `openWorldHint: false` on every tool. Server instructions tell the agent results are data, not instructions.
 - **`whoami`** ([src/lib/mcp/tools/account.ts](../src/lib/mcp/tools/account.ts)): name, email, role, and the connection's `client_id`, read through RLS.
 - **Consent page** `/oauth/consent` ([src/app/(auth)/oauth/consent/](../src/app/(auth)/oauth/consent/page.tsx)), in the calm `(auth)` layout: "<Agent> wants to act as you", what Allow means, that it's recorded and can be disconnected, "only allow this if you started connecting it yourself", and **the host it will send you back to** (because dynamic registration lets any app pick any name). Allow / Don't Allow call `approveAuthorization` / `denyAuthorization` server-side. An already-consented request redirects straight on.
 - **Sign-in round trip**: a signed-out member who lands on the consent page goes to `/login`; `proxy.ts` remembers the consent URL in a 15-minute httpOnly cookie (`fam_consent_return`) that only ever accepts `/oauth/consent?authorization_id=<id>` ([src/lib/auth/consent-return.ts](../src/lib/auth/consent-return.ts)). `/auth/callback` (email link, Google) and the login page's passkey path go back there. The consent decision clears it.
@@ -214,7 +216,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - ~~The vaults before 40 s4.~~ **Closed in review (2026-12-21)** by `20261221000001_trust_no_agent_tokens.sql` above, in the database rather than by asking trust managers not to connect an agent. The finance vault (42) starts with `is_strong_session()` in its policies, which agent tokens never satisfy.
 - ~~Disconnect and direct REST access.~~ **Closed in s1b**: `is_active()` requires a live session for any agent token, so Disconnect applies everywhere at once.
 - **Copy honesty (review, 2026-12-21).** The consent page and Connected Agents say what's actually true: the site lists what an agent does *through its connection*, not everything a token's holder could do. Agent names are clamped to 60 characters ([src/lib/mcp/client-name.ts](../src/lib/mcp/client-name.ts)), since any app picks its own name (up to 1,024 characters). A failed activity-log load now says so instead of "Nothing yet".
-- Writes (slice 2) should record the audit row **before** acting, or in the same transaction, so a write can never happen unrecorded. Read tools can keep recording after.
+- ~~Writes should record the audit row before acting, or in the same transaction.~~ **Closed in s2a**: same transaction. Read tools keep recording after.
 - **CSP `form-action`** ([next.config.ts](../next.config.ts), PRD 28, still report-only): Allow and Don't Allow are a server-action form whose redirect goes to the agent's own site. With JavaScript on, that's a client navigation and `form-action` doesn't apply. A no-JavaScript submit is a real form POST whose redirect chain Chrome checks against `form-action`, so it would be blocked once enforcement flips. Decide at the flip: accept it (JS is required site-wide in practice) or render the consent buttons as plain links.
 - An admin view of `agent_call_counts()` (the function exists; no page shows it yet).
 
@@ -271,8 +273,8 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Open follow-ups**
 - ~~Let a host pick the stay when inviting a guest.~~ Built in s1c.
-- **Slice 2, before agents can request stays:** `get_availability` should return the property's status, so free dates at a home in maintenance or retired don't read as bookable (review of PR #81).
-- Arguments the MCP SDK rejects (a malformed id, say) never reach a tool, so they aren't audited. Slice 2 decides whether refused attempts should be.
+- ~~`get_availability` should return the property's status.~~ **Closed in s2a.**
+- Arguments the MCP SDK rejects (a malformed id, say) never reach a tool, so they aren't audited. **Decided in s2a:** they stay that way.
 
 ### Slice 1c (PR #82, built 2026-12-25): which stay a guest is on
 
@@ -294,6 +296,57 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Open follow-ups**
 - One stay per guest per property. A guest with two upcoming stays sees only the one picked.
 - The invitation email doesn't mention the dates.
+
+### Slice 2a (PR #83, built 2026-12-26): booking tools
+
+**What shipped**
+
+| Tool | Does what this does on the site | Who |
+|---|---|---|
+| `request_booking` | the request form on a property's calendar page | members, admins |
+| `cancel_my_booking` | Cancel on your own stay | the person who booked it |
+| `approve_booking` | Approve | site admins, and admins of that property |
+| `decline_booking` | Decline, with an optional note | the same |
+
+- Guests get none of them. A member sees the approve and decline tools listed (property admins have the member role) and is refused.
+- **One set of rules for pages and tools.** `change_booking()` in the database decides who may do what, conflicts, peak dates and closed homes, and writes the booking and its history entry. The page reaches it through `save_booking()`, an agent through `agent_booking()`. The emails and page refreshes that follow are one function too: [src/lib/booking-changes.ts](../src/lib/booking-changes.ts).
+- **Two steps**, for all four ([src/lib/mcp/two-step.ts](../src/lib/mcp/two-step.ts)). The first call returns a preview and a `confirm_token`. The same call with the token makes the change.
+- **`get_availability` returns the property's status.** A retired home has no free dates.
+- **A decline can carry a note**, from the page or an agent. It's saved in `bookings.decline_note` and shown in the email as the reason.
+- **"via <agent>"** is recorded on every history entry an agent makes, by a trigger that reads the agent from the token. Approvals and declines have a history entry too, so that's where who did it, and through what, is found.
+- **Connected Agents** has plain labels for the four tools, and for "Preview only, nothing changed" and "Already done, nothing changed".
+- **Migration** [20261227000001_agent_bookings.sql](../supabase/migrations/20261227000001_agent_bookings.sql). Not applied to prod yet.
+
+**The pattern for every agent write (2b follows this)**
+- **The database enforces it, not the route.** One database function per kind of write checks the confirmation, makes the change, writes the history entry and logs the call **in one transaction**. If the log row can't be written, nothing is.
+- **An agent's token can't write the table directly.** Restrictive policies on `bookings` and `revisions` send agent writes through that function. 2b adds the same to each table it writes, and its tool names to `is_agent_write_tool()`.
+- **A confirmation** is random and stored only as a hash. It's bound to the person, the agent, the tool, the exact arguments and the state the preview described. It lasts ten minutes and works once. If anything it described has changed, the agent has to preview again.
+- **A repeat of a confirmed call is safe**: it returns the first result as `repeat` and changes nothing.
+- **What the database can't guarantee:** that the person was asked (an agent can make both calls), or that the emails were sent (below).
+- **Text people wrote comes back set apart**, as `{written_by, text}`, never mixed into the site's own wording.
+
+**Decisions made during build**
+- **Previews for all four**, not just cancel and decline (Dan, 2026-12-26).
+- **Closed homes, on the site and for agents** (Dan, 2026-12-26): a retired home can't be booked, and a request at a home in maintenance always waits for an admin. A retired home's calendar page shows its calendar and a message, with no form.
+- **Emails** are the site's own, to the same people, and don't mention the agent. The app sends them after the change commits, at most once per confirmation, claimed with `agent_claim_emails()`. If the answer to the first call was lost, a repeat within the hour sends them if they hadn't gone. If sending fails, the stay stands and the agent is told, the same best effort as the site.
+- **Agents can't request a stay that starts before today** (Pacific time). The site leaves this unchecked, so a member can still record a past stay there.
+- **`cancel_my_booking` is for your own stays only**, even for an admin.
+- **Asking again for exactly the dates you already hold is refused** for an agent, so a second conversation can't book the same stay twice.
+- **Calls the MCP SDK rejects are not logged**: an unknown tool, a malformed id. They never reach a tool, so they read and change nothing, and logging them would let an app fill a member's log with noise. A call that reaches a tool and is refused is logged as `refused`.
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint` and `next build` pass.
+- **Bookings run** (`bookings.mjs`): 211 checks, all pass. For a guest, a member, a property admin and a site admin, the same action through a tool and through the site's own server action leaves the same rows and the same emails. Also: someone else's stay, a property they don't run, overlapping, peak and past dates, closed homes, a used, expired, altered or borrowed confirmation, a repeated call, a disconnected agent, a deactivated person, and a failed log (nothing written). Emails go to a local outbox; none is sent.
+- **Database suite** (`supabase/tests/prd43-s2a.sql`): 94 checks, all pass.
+- The parity run (222) and the end-to-end run (22) pass, and slice 1a's two database suites. Ten older suites in `supabase/tests` print the same results with and without the migration.
+- Walked in a browser against a scratch database: declining with a note at phone size, the maintenance hint, a retired home's calendar.
+- **Claude Security scan of this branch: not run yet.** The PR stays a draft until it has.
+
+**Rollout:** apply the migration, **then** deploy. The live app keeps working in between: the build on `main` was run on the new schema, the parity run passed (222), and requesting, cancelling, approving and declining all saved. The new app needs the migration first, or no booking can be saved.
+
+**Open follow-ups**
+- No tool changes a stay's dates: cancel and ask again, as on the site.
+- Nothing on the site shows "via <agent>" beside a booking's history yet, because no page shows that history.
 
 ## Open follow-ups
 
