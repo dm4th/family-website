@@ -123,8 +123,10 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
    - The guest-calendar RLS change.
    - Shared query logic is factored out of existing `actions.ts`/page files. **This touches the property and calendar pages, so start after 41 slice 1 has merged** (it also edits the property page), or coordinate with it.
    - `get_property` includes video summaries once 41 slice 2 exists. Until then it returns titles and links.
-3. **Slice 2: writes and booking approval.** `request_booking`, `cancel_my_booking`, wiki edits, and admin booking tools with two-step decline and cancel. **Claude Security plugin scan before shipping.**
-4. **Slice 3: site-admin tools.**
+3. **Slice 2: writes and booking approval**, split in two (2026-12-26). **Claude Security plugin scan before each ships.**
+   - **Slice 2a: bookings.** `request_booking`, `cancel_my_booking`, `approve_booking`, `decline_booking`.
+   - **Slice 2b: wiki edits.** `update_property_how_to`, `add_reminder`, `submit_feedback`.
+4. **Slice 3: site-admin tools**, after 2a and 2b.
 5. **Slice 4: finances**, after 42 slices 1–3 and 44. Adds the consent opt-in box (strong session) and `agent_finance_access`.
 6. **Slice 5: trust documents**, after 40 slices 4–5. Adds the trust opt-in box. **Replaces PRD 07** (Dan, 2026-11-28).
 
