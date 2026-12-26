@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MembersSection } from "./members-section";
 import { InvitationsSection } from "./invitations-section";
 import { PropertiesSection } from "./properties-section";
-import { fetchPendingBookings } from "@/lib/calendar";
+import { fetchPendingBookings, fetchStayOptions } from "@/lib/calendar";
 import { formatStayRange } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -83,6 +83,7 @@ export default async function AdminPage() {
     .order("name", { ascending: true });
 
   const { data: pendingBookings } = await fetchPendingBookings(supabase);
+  const stays = await fetchStayOptions(supabase);
 
   return (
     <div className="flex flex-col gap-12">
@@ -139,6 +140,7 @@ export default async function AdminPage() {
             properties={(properties ?? [])
               .filter((p) => p.status !== "inactive")
               .map((p) => ({ id: p.id, name: p.name }))}
+            stays={stays}
             isAdmin
             currentUserId={user.id}
           />

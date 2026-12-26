@@ -18,6 +18,8 @@ import {
   sendInviteMagicLink,
   type InvitationActionState,
 } from "./actions";
+import { StaySelect } from "@/components/stay-select";
+import type { StayOption } from "@/lib/calendar";
 import { ROLE_LABELS, roleLabel } from "@/lib/role-labels";
 
 const initial: InvitationActionState = { status: "idle" };
@@ -36,12 +38,15 @@ export type InvitePropertyOption = { id: string; name: string };
 export function InvitationsSection({
   invitations,
   properties,
+  stays,
   isAdmin = false,
   currentUserId,
   listTitle = "All invitations",
 }: {
   invitations: InvitationRow[];
   properties: InvitePropertyOption[];
+  /** Current and upcoming stays at every property, for guest invitations. */
+  stays: StayOption[];
   /** Admins may also invite a new admin, and (on /admin) see everyone's invites. */
   isAdmin?: boolean;
   /** The signed-in member, for the check before inviting an administrator. */
@@ -54,6 +59,8 @@ export function InvitationsSection({
     initial,
   );
   const [role, setRole] = useState("member");
+  const [guestOf, setGuestOf] = useState("");
+  const staysThere = stays.filter((s) => s.propertyId === guestOf);
   // The refused invitation already confirmed for, so the panel closes once.
   const [confirmedFor, setConfirmedFor] =
     useState<InvitationActionState | null>(null);
@@ -176,7 +183,8 @@ export function InvitationsSection({
               <select
                 id="invite-grant-property"
                 name="grant_property_id"
-                defaultValue=""
+                value={guestOf}
+                onChange={(e) => setGuestOf(e.target.value)}
                 required
                 className="h-9 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 sm:max-w-xs"
               >
@@ -189,6 +197,18 @@ export function InvitationsSection({
                   </option>
                 ))}
               </select>
+            )}
+            {staysThere.length > 0 && (
+              <div className="mt-2 flex flex-col gap-1.5 sm:max-w-md">
+                <Label
+                  htmlFor="invite-stay"
+                  className="text-[0.65rem] uppercase tracking-[0.16em] text-foreground-subtle"
+                >
+                  Which stay? (optional)
+                </Label>
+                {/* Keyed, so changing the property clears the stay. */}
+                <StaySelect key={guestOf} id="invite-stay" stays={staysThere} />
+              </div>
             )}
           </div>
         )}

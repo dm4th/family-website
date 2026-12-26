@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 
 import { createClient } from "@/lib/supabase/server";
+import { fetchStayOptions } from "@/lib/calendar";
 import { resolveViewer } from "@/lib/guest";
 import { PageIntro, SalonPanel } from "@/components/shell";
 import {
@@ -39,6 +40,8 @@ export default async function InvitePage() {
     .select("id, name, status")
     .order("name");
 
+  const stays = await fetchStayOptions(supabase);
+
   const rows: InvitationRow[] = (invitations ?? []).map((i) => ({
     id: i.id,
     email: i.email,
@@ -62,6 +65,7 @@ export default async function InvitePage() {
           properties={(properties ?? [])
             .filter((p) => p.status !== "inactive")
             .map((p) => ({ id: p.id, name: p.name }))}
+          stays={stays}
           isAdmin={viewer.isAdmin}
           currentUserId={viewer.userId}
           listTitle="Invitations you've sent"

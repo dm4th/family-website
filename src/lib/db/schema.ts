@@ -701,6 +701,10 @@ export const invitations = pgTable(
     grantPropertyId: uuid("grant_property_id").references(() => properties.id, {
       onDelete: "set null",
     }),
+    // The stay the guest is coming for, if the host picked one (PRD 43 s1c).
+    grantBookingId: uuid("grant_booking_id").references(() => bookings.id, {
+      onDelete: "set null",
+    }),
     // Optional kinship captured at invite time (PRD 39): who the invitee is TO
     // the inviter. A hint that orders the onboarding tree pickers — never an
     // edge, and always null for guest invites.
@@ -797,7 +801,8 @@ export type NewBooking = typeof bookings.$inferInsert;
 // ----------------------------------------------------------------------------
 // property_guests — per-property read grant for guest-role profiles (PRD 15).
 // Mirrors property_admins. The join is the single authority RLS checks for
-// "can this guest see this property"; booking_id is provenance only.
+// "can this guest see this property"; booking_id is the stay the
+// guest is on, which my_stays() shows them.
 // ----------------------------------------------------------------------------
 export const propertyGuests = pgTable(
   "property_guests",
