@@ -1,6 +1,8 @@
 # Agent connector checks (PRD 43)
 
-Three suites, all run locally, none touches prod.
+Four suites, all run locally. None touches prod, and none can send real email:
+the site is given a dummy Resend key and a local address, where the emails are
+caught and compared.
 
 ## 1. Database negative suite
 
@@ -55,7 +57,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the ten member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the fourteen member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -81,7 +83,7 @@ PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
 Expect `ALL PASSED` (222 checks), in under a minute. `SKIP_BUILD=1` reuses the
 last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
 
-The slice's database rules have their own suite:
+Slice 1b's database rules have their own suite:
 
 ```bash
 supabase/tests/scratch-db.sh s1b
@@ -89,6 +91,22 @@ psql -d s1b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s1b.sql
 ```
 
 `supabase/tests/prd43-s1c.sql` covers the stay a guest is on, the same way.
+
+## 4. Bookings: changes through a tool and through the site (slice 2a)
+
+`parity.sh` runs this straight after parity, on the same stack (`stack.mjs`
+holds what they share). `bookings.mjs` makes the same change twice, once through
+the site's own server action and once through the tool, and compares the rows
+and emails each leaves. It also covers previews, confirmations (used, expired,
+altered, borrowed), repeats, refusals, a lost log row, disconnected agents and
+deactivated people.
+
+Expect `ALL PASSED` (211 checks). The database half (94 checks):
+
+```bash
+supabase/tests/scratch-db.sh s2a
+psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
+```
 
 `scratch-db.sh` builds a database from the migrations for any suite in
 `supabase/tests` written for a full schema.
