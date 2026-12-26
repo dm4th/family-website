@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. Prod apply, the hook switch-on and the Claude/Duet/Muse connection tests are next; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. Slices 2 to 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -72,16 +72,12 @@ Every tool is annotated with `readOnlyHint` / `destructiveHint`. Destructive too
 | **Calendar** | `get_calendar`, `get_availability`, `request_booking`, `cancel_my_booking` | members. **Guests: `get_calendar` returns only bookings they're on** (see the RLS change). Guests can't request bookings, the same as on the site. |
 | **Admin: bookings** | `list_pending_requests`, `approve_booking`, `decline_booking` (with a note) | **property admins and site admins** (`canManageProperty()`), the same people who approve on the site. Dad's agent can review and approve. |
 | **Admin: site** *(slice 3)* | `list_members`, `list_feedback`, `invite_member` (two-step) | site admins |
-| **Family history** | `search_directory`, `get_person`, `search_family_history` (stories, timeline, tree) | members (guests get the guest-visible subset, as on the site) |
+| **Family history** | `search_directory`, `get_person`, `search_family_history` (stories, timeline, tree) | members. **Guests: none**, because the site closes the directory, tree, stories and timeline to guests |
 | **Wiki edits** | `update_property_how_to`, `add_reminder`, `submit_feedback` | members (`recordRevision()`, attributed "via <agent>") |
 | **Finances** *(slice 4)* | see "Finance tooling scope" | the owner, plus people the owner has shared with, as on the site |
 | **Trust documents** *(slice 5, replaces PRD 07)* | `list_trust_documents`, `search_trust`, `get_trust_document_text` (audited, with confirmation). They serve [40](40-trust-document-vault.md) slice 5's approved summaries and facts plus page text. | people with a PRD 40 grant or managers, as on the site. **Agents need a separate, unticked per-agent trust opt-in** at consent (strong session), the same shape as finance. Every read lands in `trust_document_events` |
 
-**Required RLS change (guest calendar).** Today a guest reads only bookings they *requested*, and guests can't request. To show them "bookings they're on", widen the guest branch of `bookings: authenticated read` to also cover the booking their `property_guests` grant came from:
-
-`requested_by = auth.uid() or id in (select booking_id from property_guests where profile_id = auth.uid())`
-
-That only works where `booking_id` provenance is recorded. If a stay has several guests, a proper `booking_guests` join may be needed. **Check during build** how guest invites tie to bookings today.
+**Guest calendar rule (built in s1b).** A guest reads a booking if they requested it, or if their own current `property_guests` grant was made for it (`booking_id`), at that same property. See Slice 1b below for what still has to record `booking_id`.
 
 ## Monolith vs. separate connectors
 
@@ -206,7 +202,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - Trust no-agent-tokens suite (`supabase/tests/43-s1a-trust-suite.sql`): browser sessions keep read and write on all seven tables and both stub buckets; an agent token gets no read, insert, update or delete on any trust table and can't touch the trust bucket; other buckets are unaffected. All pass.
 - Database negative suite, 30 checks, all pass on Postgres 16 with a stub `auth` schema ([evals/agent-connector/README.md](../evals/agent-connector/README.md)).
 - End-to-end through `next start` with a mock Supabase and real ES256 tokens, 22 checks, all pass: every bad-token case gets 401, a failed role lookup gets 503 with no tool list, a valid token sees exactly `[whoami]`, one audit row is written, both metadata documents are right, and the consent sign-in round trip sets the cookie only for the consent page.
-- **Not yet done (needs prod):** the real OAuth dance and the Claude / Duet / Muse connection tests.
+- On prod (Dan, 2026-12-25): Claude and Muse each completed sign-in and answered "who am I". Steps and what's still unconfirmed are under Connection tests below.
 
 **Owner steps before the connection tests** (in this order; all dashboard, no secrets in the repo)
 1. Apply `20261213000001_agent_connector.sql` **and `20261221000001_trust_no_agent_tokens.sql`** to prod. The trust one must be live **before step 3**: once dynamic registration is on, any app can ask a member for consent. While in the dashboard, check Settings → JWT Keys: the **current signing key should be asymmetric** (ECC or RSA). With the legacy HS256 secret, `getClaims()` can't verify locally and falls back to Auth's `GET /user`, which Supabase accepts OAuth tokens on only *temporarily*; when that changes, every agent call would start failing (closed, but broken).
@@ -216,16 +212,70 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Open follow-ups**
 - ~~The vaults before 40 s4.~~ **Closed in review (2026-12-21)** by `20261221000001_trust_no_agent_tokens.sql` above, in the database rather than by asking trust managers not to connect an agent. The finance vault (42) starts with `is_strong_session()` in its policies, which agent tokens never satisfy.
-- **Disconnect and direct REST access.** `/api/mcp` refuses a disconnected agent on its next call, but an access token already issued still works against Supabase's REST API until it expires (up to about an hour); the Disconnect dialog says so. For 1b or 2: consider having `is_active()` also require a live session (`agent_token_live()`'s check) when the token carries `client_id`, which would make Disconnect immediate everywhere.
+- ~~Disconnect and direct REST access.~~ **Closed in s1b**: `is_active()` requires a live session for any agent token, so Disconnect applies everywhere at once.
 - **Copy honesty (review, 2026-12-21).** The consent page and Connected Agents say what's actually true: the site lists what an agent does *through its connection*, not everything a token's holder could do. Agent names are clamped to 60 characters ([src/lib/mcp/client-name.ts](../src/lib/mcp/client-name.ts)), since any app picks its own name (up to 1,024 characters). A failed activity-log load now says so instead of "Nothing yet".
 - Writes (slice 2) should record the audit row **before** acting, or in the same transaction, so a write can never happen unrecorded. Read tools can keep recording after.
 - **CSP `form-action`** ([next.config.ts](../next.config.ts), PRD 28, still report-only): Allow and Don't Allow are a server-action form whose redirect goes to the agent's own site. With JavaScript on, that's a client navigation and `form-action` doesn't apply. A no-JavaScript submit is a real form POST whose redirect chain Chrome checks against `form-action`, so it would be blocked once enforcement flips. Decide at the flip: accept it (JS is required site-wide in practice) or render the consent buttons as plain links.
 - An admin view of `agent_call_counts()` (the function exists; no page shows it yet).
-- Connection-test results and per-agent setup steps (above).
+
+### Connection tests (prod)
+
+| App | Result | Steps |
+|---|---|---|
+| **Claude** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | claude.ai/customize/connectors → **+ Add** → **Add custom connector** → `https://www.mathiesonfamily.app/api/mcp` → OAuth with **Automatic** registration → sign in → **Allow** on our consent page |
+| **Muse** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | In a chat, ask it to add a custom connector and give it the same address. It shows a "Secure credentials store / Add custom connector" sheet with the hosts filled in → **Add** → sign in → **Allow** |
+| **Duet** | Not tested | Does it share Claude's connectors? |
+
+**Not confirmed yet:** that Disconnect refuses the next call on prod, and that a connection survives a token refresh (use it again more than an hour after connecting).
+
+### Slice 1b (PR #81, built 2026-12-25)
+
+**What shipped**
+- **Nine read tools**, all `readOnlyHint`, each audited through the same registry as `whoami`:
+
+| Tool | Reads what this page reads | Who |
+|---|---|---|
+| `list_properties` | Properties | everyone |
+| `get_property` (slug, id or name) | the property page: notes, Wi-Fi, key info, how-to, guidelines, contacts, how-to videos as title and link | everyone |
+| `search_how_to` | the same, searched across properties | everyone |
+| `get_calendar` | Calendar, plus reminder notes from each property's calendar page (Dan, 2026-12-25). Guests: only the stay they're on, as property and dates | everyone |
+| `get_availability` | the property's calendar. Guests: booked dates only | everyone |
+| `list_pending_requests` | the requests waiting for approval, with their notes: the Admin page for a site admin, their properties' calendar pages for a property admin | site and property admins; anyone else is refused |
+| `search_directory`, `get_person` | the directory, a person's page, their tree page | members, admins |
+| `search_family_history` | stories, timeline, tree | members, admins |
+
+- **One set of queries for pages and tools.** The property-page refactor this line owned: [src/lib/properties.ts](../src/lib/properties.ts), [src/lib/calendar.ts](../src/lib/calendar.ts) and [src/lib/family-data.ts](../src/lib/family-data.ts) hold the reads and visibility rules, and both the pages and [src/lib/mcp/tools/](../src/lib/mcp/tools/) call them. A tool uses the caller's own token, never a service-role key.
+- **Migration** [20261225000001_agent_disconnect_and_guest_stays.sql](../supabase/migrations/20261225000001_agent_disconnect_and_guest_stays.sql):
+  - `agent_session_ok()`: true for a token with no `client_id`; for an agent's, true only while its session exists for that member and client. `is_active()` and `is_admin()` require it, and `agent_token_live()` is now "has a `client_id`, and is active". **Disconnect and deactivation therefore apply to every table and storage bucket at once.**
+  - The older "active only" policies call `(select is_active())`, as the newer ones do, so it runs once per statement.
+  - The guest calendar rule above.
+
+**Decisions made during build**
+- **Wi-Fi passwords and door, gate and alarm codes go to the agent** (Dan, 2026-12-25). `get_property` and `search_how_to` return the page's text in full.
+- **People's contact details stay on the site** (Dan, 2026-12-25). Directory tools return no phone number or email, only `page_url` and whether the page has a phone number. Searching for a number or email finds no one. A *property's* contacts (caretaker, plumber) do come with phone and email, as on its page.
+- **Pending requests moved here from slice 2** (Dan, 2026-12-25), read-only, for the people who approve them on the site. Their notes come with them. Property admins have the member role, so members see the tool listed and are refused. Approving and declining stay in slice 2.
+- **Narrower than the page on purpose:** no notes on stays in `get_calendar`, no full birth or death dates (years only), no photo files or signed links, no list of who has access to a property, no video descriptions or transcripts (41 s2). Calendar tools refuse dates outside the site's own window of six months either way.
+- **No recursion:** `agent_session_ok()` reads only the JWT and `auth.sessions`, and calls none of the functions that call it.
+- **Cost**, on 20,000 photo rows: 133 ms on the old policies, 68 ms (browser) and 73 ms (agent) on the new ones. The extra check is about 10 to 20 µs per call, and the subselect makes it one call per statement.
+- **Still answers a disconnected token:** a few `security definer` functions that only tell a caller about themselves (such as `has_verified_authenticator()`). Signed file links already handed out run to their own expiry.
+
+**How guest invites tie to bookings (checked during build).** They don't yet. `property_guests.booking_id` exists but nothing in the app sets it, and an invitation records only the property. So the rule is right and tested, but `get_calendar` returns no stays for a guest until a host can say which stay the invitation is for. A grant is one row per guest per property, so it can name one stay at a time.
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint .` and `next build` pass.
+- **Parity: 220 checks, all pass**, for a guest, a member, a property admin and a site admin. Real PostgREST and every migration on Postgres 16, with the built site in front. Each tool's ids are compared with the page rendered for the same person. Also covered: wrong audience, browser token, deactivated person, disconnected agent, agent tokens used directly against the database (trust and My Finances tables are empty), one audit row per call.
+- **Database suite** (`supabase/tests/prd43-s1b.sql`): 50 checks, all pass.
+- Slice 1a's suites still pass, and the other suites in `supabase/tests` print the same results with and without the migration.
+
+**Rollout:** apply the migration, then deploy. The live app keeps working in between: it calls the same functions, and browser sessions get the same answers. The new Disconnect wording ("Its access ends right away") relies on the migration.
+
+**Open follow-ups**
+- Let a host pick the stay when inviting a guest, which sets `booking_id`, and show the guest "Your stay" on the property's calendar page.
+- Arguments the MCP SDK rejects (a malformed id, say) never reach a tool, so they aren't audited. Slice 2 decides whether refused attempts should be.
 
 ## Open follow-ups
 
-- Muse connection test result; Dan's Meta developer-connector application.
+- Dan's Meta developer-connector application.
 - Whether Duet picks up custom connectors.
 - PRD 45 (property reviews) if wanted.
 - Revisit when Supabase's OAuth server leaves beta.

@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { fetchPropertyVideos } from "@/lib/properties";
 import { Markdown } from "@/components/markdown";
 import { SectionRule } from "@/components/shell";
 import { youTubeUploadConfigured } from "@/lib/youtube/channel";
@@ -27,14 +28,7 @@ export async function HowToVideosSection({
   currentUserId: string | null;
 }) {
   const supabase = await createClient();
-  const { data: rows } = await supabase
-    .from("property_videos")
-    .select(
-      "id, youtube_id, title, description, processing_status, transcript, added_by",
-    )
-    .eq("property_id", propertyId)
-    .order("sort_order", { ascending: true })
-    .order("created_at", { ascending: true });
+  const { data: rows } = await fetchPropertyVideos(supabase, propertyId);
 
   const videos = rows ?? [];
   if (isGuest && videos.length === 0) return null;

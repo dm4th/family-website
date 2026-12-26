@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MembersSection } from "./members-section";
 import { InvitationsSection } from "./invitations-section";
 import { PropertiesSection } from "./properties-section";
+import { fetchPendingBookings } from "@/lib/calendar";
 import { formatStayRange } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -81,15 +82,7 @@ export default async function AdminPage() {
     .order("status", { ascending: true })
     .order("name", { ascending: true });
 
-  const { data: pendingBookings } = await supabase
-    .from("bookings")
-    .select(
-      `id, start_date, end_date, guest_count, notes,
-       properties:property_id ( slug, name ),
-       profiles:requested_by ( full_name, email )`,
-    )
-    .eq("status", "pending")
-    .order("start_date", { ascending: true });
+  const { data: pendingBookings } = await fetchPendingBookings(supabase);
 
   return (
     <div className="flex flex-col gap-12">

@@ -4,6 +4,12 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { withSignedUrls } from "@/lib/photos";
 import { canManageProperty } from "@/lib/property-auth";
+import {
+  fetchPropertyBySlug,
+  fetchPropertyContacts,
+  groupContacts,
+  type ContactRow,
+} from "@/lib/properties";
 import { resolveViewer } from "@/lib/guest";
 import { Markdown } from "@/components/markdown";
 import { AddPhotosModal } from "@/components/add-photos-modal";
@@ -19,7 +25,6 @@ import {
   StatRow,
 } from "@/components/shell";
 import { buildWifiPayload, wifiQrSvg } from "@/lib/wifi-qr";
-import type { PropertyContactKind } from "@/lib/db/schema";
 import { PropertyGallery } from "./property-gallery";
 import { SetHeroButton } from "./set-hero-button";
 import { WifiPanel } from "./wifi-panel";
@@ -27,16 +32,6 @@ import { GuestAccessPanel, type GuestGrantRow } from "./guests/guest-access-pane
 import { HowToVideosSection } from "./videos/how-to-videos-section";
 
 export const dynamic = "force-dynamic";
-
-type ContactRow = {
-  id: string;
-  label: string;
-  kind: PropertyContactKind | null;
-  name: string | null;
-  phone: string | null;
-  email: string | null;
-  notes: string | null;
-};
 
 type Params = Promise<{ slug: string }>;
 
@@ -48,13 +43,7 @@ export default async function PropertyDetailPage({
   const { slug } = await params;
   const supabase = await createClient();
 
-  const { data: property, error } = await supabase
-    .from("properties")
-    .select(
-      "id, slug, name, location, address, description, how_to, guidelines, amenities, wifi_network, wifi_password, status, hero_image_path, updated_at, updated_by",
-    )
-    .eq("slug", slug)
-    .single();
+  const { data: property, error } = await fetchPropertyBySlug(supabase, slug);
   if (error || !property) notFound();
 
   // Photos attached to this property, newest first.
@@ -77,21 +66,12 @@ export default async function PropertyDetailPage({
   );
 
   // Contacts in display order, split by the panel each one belongs to (PRD 36).
-  const { data: contacts } = await supabase
-    .from("property_contacts")
-    .select("id, label, kind, name, phone, email, notes, sort_order")
-    .eq("property_id", property.id)
-    .order("sort_order", { ascending: true })
-    .order("created_at", { ascending: true });
-
-  const allContacts = (contacts ?? []) as ContactRow[];
-  const emergencyContacts = allContacts.filter((c) => c.kind === "emergency");
-  const serviceContacts = allContacts.filter((c) => c.kind === "service");
-  // Anything that isn't explicitly emergency or service belongs on the ground —
-  // which is also where every pre-PRD-36 row lands.
-  const groundContacts = allContacts.filter(
-    (c) => c.kind !== "emergency" && c.kind !== "service",
-  );
+  const { data: contacts } = await fetchPropertyContacts(supabase, property.id);
+  const {
+    emergency: emergencyContacts,
+    service: serviceContacts,
+    ground: groundContacts,
+  } = groupContacts((contacts ?? []) as ContactRow[]);
 
   // The Wi-Fi QR is built server-side and inlined; no client library, no
   // external fetch. See src/lib/wifi-qr.ts.

@@ -8,61 +8,24 @@ import { Markdown } from "@/components/markdown";
 import { Eyebrow } from "@/components/shell";
 import { InlineEditable } from "@/components/authoring/inline-editable";
 import {
-  isInMemoriam,
-  isMember,
-  lifespan,
-  type TreePerson,
-} from "@/lib/family-tree";
+  fetchEdges,
+  fetchPeople,
+  relativesOf,
+  toTreePerson,
+  type EdgeRow,
+  type PersonRow,
+} from "@/lib/family-data";
+import { isInMemoriam, isMember, lifespan } from "@/lib/family-tree";
 import { updatePerson } from "../actions";
 import { PersonFields } from "../person-fields";
 import { AddRelative } from "../add-relative";
-import { RelativeChips, type RelativeChip } from "../relative-chips";
+import { RelativeChips } from "../relative-chips";
 import { loadStorySummaries } from "../../stories/load-stories";
 import { StoryList } from "../../stories/story-list";
 
 export const dynamic = "force-dynamic";
 
 type Params = Promise<{ personId: string }>;
-
-type PersonRow = {
-  id: string;
-  display_name: string;
-  given_name: string | null;
-  family_name: string | null;
-  birth_date: string | null;
-  birth_circa: string | null;
-  death_date: string | null;
-  death_circa: string | null;
-  family_branch: string | null;
-  bio: string | null;
-  profile_id: string | null;
-};
-
-function toTreePerson(r: PersonRow): TreePerson {
-  return {
-    id: r.id,
-    displayName: r.display_name,
-    givenName: r.given_name,
-    familyName: r.family_name,
-    birthDate: r.birth_date,
-    birthCirca: r.birth_circa,
-    deathDate: r.death_date,
-    deathCirca: r.death_circa,
-    familyBranch: r.family_branch,
-    profileId: r.profile_id,
-  };
-}
-
-function toChip(r: PersonRow, edgeId?: string): RelativeChip {
-  const tp = toTreePerson(r);
-  return {
-    id: r.id,
-    displayName: r.display_name,
-    span: lifespan(tp),
-    inMemoriam: isInMemoriam(tp),
-    edgeId,
-  };
-}
 
 export default async function PersonDetailPage({ params }: { params: Params }) {
   const { personId } = await params;
@@ -72,67 +35,22 @@ export default async function PersonDetailPage({ params }: { params: Params }) {
 
   const supabase = await createClient();
 
-  const { data: person, error } = await supabase
-    .from("people")
-    .select(
-      "id, display_name, given_name, family_name, birth_date, birth_circa, death_date, death_circa, family_branch, bio, profile_id",
-    )
-    .eq("id", personId)
-    .single<PersonRow>();
-  if (error || !person) notFound();
-
-  // The full graph is tiny — load all edges + people and resolve relatives in JS.
+  // The full graph is tiny: load all edges + people and resolve this person and
+  // their relatives in JS.
   const [{ data: edgeRows }, { data: peopleRows }] = await Promise.all([
-    supabase.from("relationships").select("id, person_a, person_b, type"),
-    supabase
-      .from("people")
-      .select(
-        "id, display_name, given_name, family_name, birth_date, birth_circa, death_date, death_circa, family_branch, bio, profile_id",
-      ),
+    fetchEdges(supabase),
+    fetchPeople(supabase),
   ]);
+  const people = (peopleRows ?? []) as PersonRow[];
+  const person = people.find((p) => p.id === personId);
+  if (!person) notFound();
 
-  const byId = new Map<string, PersonRow>(
-    (peopleRows ?? []).map((r) => [r.id as string, r as PersonRow]),
+  // Relatives carry their edge id so admins can unlink them.
+  const { parents, children, spouses, siblings } = relativesOf(
+    personId,
+    people,
+    (edgeRows ?? []) as EdgeRow[],
   );
-  const edges = (edgeRows ?? []) as {
-    id: string;
-    person_a: string;
-    person_b: string;
-    type: "parent" | "spouse";
-  }[];
-
-  // Direct relatives (with their edge id so admins can unlink them).
-  const parents: RelativeChip[] = [];
-  const children: RelativeChip[] = [];
-  const spouses: RelativeChip[] = [];
-  const parentIds: string[] = [];
-  for (const e of edges) {
-    if (e.type === "parent" && e.person_b === personId) {
-      parentIds.push(e.person_a);
-      const r = byId.get(e.person_a);
-      if (r) parents.push(toChip(r, e.id));
-    } else if (e.type === "parent" && e.person_a === personId) {
-      const r = byId.get(e.person_b);
-      if (r) children.push(toChip(r, e.id));
-    } else if (e.type === "spouse" && (e.person_a === personId || e.person_b === personId)) {
-      const otherId = e.person_a === personId ? e.person_b : e.person_a;
-      const r = byId.get(otherId);
-      if (r) spouses.push(toChip(r, e.id));
-    }
-  }
-
-  // Siblings are derived (shared parent), so they carry no removable edge here.
-  const siblingIds = new Set<string>();
-  const parentSet = new Set(parentIds);
-  for (const e of edges) {
-    if (e.type === "parent" && parentSet.has(e.person_a) && e.person_b !== personId) {
-      siblingIds.add(e.person_b);
-    }
-  }
-  const siblings: RelativeChip[] = [...siblingIds].flatMap((id) => {
-    const r = byId.get(id);
-    return r ? [toChip(r)] : [];
-  });
 
   // Their archive photos (tagged via photo_people — members and ancestors alike).
   const { data: photoLinks } = await supabase

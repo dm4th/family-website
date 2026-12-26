@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { resolveAvatarUrls } from "@/lib/avatars";
 import { displayName } from "@/lib/display-name";
+import { fetchProfile } from "@/lib/family-data";
 import { withSignedUrls } from "@/lib/photos";
 import { ProfileAvatar } from "@/components/profile-avatar";
 import { AddPhotosModal } from "@/components/add-photos-modal";
@@ -26,13 +27,7 @@ export default async function ProfileDetailPage({ params }: { params: Params }) 
     data: { user },
   } = await supabase.auth.getUser();
 
-  const { data: profile, error } = await supabase
-    .from("profiles")
-    .select(
-      "id, full_name, avatar_url, family_branch, generation, relationship_notes, phone, bio, deactivated_at",
-    )
-    .eq("id", id)
-    .single();
+  const { data: profile, error } = await fetchProfile(supabase, id);
 
   if (error || !profile || profile.deactivated_at) notFound();
 

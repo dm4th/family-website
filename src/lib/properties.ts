@@ -1,3 +1,6 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import type { PropertyContactKind } from "@/lib/db/schema";
 import { createClient } from "@/lib/supabase/server";
 import { withSignedUrls } from "@/lib/photos";
 
@@ -13,6 +16,89 @@ export type PropertyCard = {
   heroImageUrl: string | null;
 };
 
+// ---------------------------------------------------------------------------
+// The property pages' reads. Each takes the caller's own client, so the pages
+// (browser session) and the agent connector (the agent's token, PRD 43) ask
+// the database the same question and RLS answers for whoever is asking.
+// ---------------------------------------------------------------------------
+
+/** The properties list, by name. Retired ones are left out unless asked for. */
+export function fetchProperties(
+  supabase: SupabaseClient,
+  opts?: { includeInactive?: boolean },
+) {
+  let query = supabase
+    .from("properties")
+    .select("id, slug, name, location, status, hero_image_path")
+    .order("name", { ascending: true });
+  if (!opts?.includeInactive) {
+    query = query.neq("status", "inactive");
+  }
+  return query;
+}
+
+/** One property, as its page shows it. */
+export function fetchPropertyBySlug(supabase: SupabaseClient, slug: string) {
+  return supabase
+    .from("properties")
+    .select(
+      "id, slug, name, location, address, description, how_to, guidelines, amenities, wifi_network, wifi_password, status, hero_image_path, updated_at, updated_by",
+    )
+    .eq("slug", slug)
+    .single();
+}
+
+export type ContactRow = {
+  id: string;
+  label: string;
+  kind: PropertyContactKind | null;
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  notes: string | null;
+};
+
+/** A property's contacts, in display order. */
+export function fetchPropertyContacts(
+  supabase: SupabaseClient,
+  propertyId: string,
+) {
+  return supabase
+    .from("property_contacts")
+    .select("id, label, kind, name, phone, email, notes, sort_order")
+    .eq("property_id", propertyId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+}
+
+/** Contacts split by the panel each one belongs to (PRD 36). */
+export function groupContacts(contacts: ContactRow[]) {
+  return {
+    emergency: contacts.filter((c) => c.kind === "emergency"),
+    service: contacts.filter((c) => c.kind === "service"),
+    // Anything that isn't explicitly emergency or service belongs on the
+    // ground, which is also where every pre-PRD-36 row lands.
+    ground: contacts.filter(
+      (c) => c.kind !== "emergency" && c.kind !== "service",
+    ),
+  };
+}
+
+/** A property's how-to videos, in display order (PRD 41). */
+export function fetchPropertyVideos(
+  supabase: SupabaseClient,
+  propertyId: string,
+) {
+  return supabase
+    .from("property_videos")
+    .select(
+      "id, youtube_id, title, description, processing_status, transcript, added_by",
+    )
+    .eq("property_id", propertyId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+}
+
 /**
  * For each property: prefer the explicit hero_image_path; otherwise fall back
  * to the most-recently-uploaded photo attached to that property. Either way
@@ -22,14 +108,7 @@ export async function loadPropertyCards(opts?: {
   includeInactive?: boolean;
 }): Promise<PropertyCard[]> {
   const supabase = await createClient();
-  let query = supabase
-    .from("properties")
-    .select("id, slug, name, location, status, hero_image_path")
-    .order("name", { ascending: true });
-  if (!opts?.includeInactive) {
-    query = query.neq("status", "inactive");
-  }
-  const { data: properties, error } = await query;
+  const { data: properties, error } = await fetchProperties(supabase, opts);
   if (error || !properties) return [];
 
   const propertyIds = properties.map((p) => p.id);

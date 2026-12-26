@@ -26,6 +26,8 @@ export type AgentContext = {
   supabase: SupabaseClient;
   identity: AgentIdentity;
   role: ViewerRole;
+  /** The site's own origin, for links back to its pages. */
+  origin: string;
 };
 
 /** A tool's answer: JSON-serializable structured data. */

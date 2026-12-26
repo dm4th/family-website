@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Two suites, both run locally, neither touches prod.
+Three suites, all run locally, none touches prod.
 
 ## 1. Database negative suite
 
@@ -55,7 +55,38 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid token sees exactly `whoami`,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the ten member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
+
+## 3. Parity: tools against the site's own pages (slice 1b)
+
+A scratch database with every migration, a real PostgREST in front of it, and
+the built site in front of that. Only Auth and file signing are faked
+(`supabase-shim.mjs`). For a guest, a member, a property admin and a site
+admin, `parity.mjs` opens each page as that person's browser and calls the
+matching tool as their agent, then compares ids. It also covers bad, dead and
+disconnected tokens, agent tokens used directly against the database, and the
+audit log.
+
+Needs a local Postgres 16 and a
+[PostgREST](https://github.com/PostgREST/postgrest/releases) binary:
+
+```bash
+PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
+  evals/agent-connector/parity.sh
+```
+
+Expect `ALL PASSED` (220 checks), in under a minute. `SKIP_BUILD=1` reuses the
+last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
+
+The slice's database rules have their own suite:
+
+```bash
+supabase/tests/scratch-db.sh s1b
+psql -d s1b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s1b.sql
+```
+
+`scratch-db.sh` builds a database from the migrations for any suite in
+`supabase/tests` written for a full schema.

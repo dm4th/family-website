@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { resolveViewer } from "@/lib/guest";
+import { fetchTimeline, many, type TimelinePersonEmbed } from "@/lib/family-data";
 import { withSignedUrls } from "@/lib/photos";
 import { PageIntro } from "@/components/shell";
 import {
@@ -17,18 +18,7 @@ import { TimelineView } from "./timeline-view";
 
 export const dynamic = "force-dynamic";
 
-// Supabase returns embedded rows as object-or-array; normalize to an array.
-function many<T>(v: T | T[] | null | undefined): T[] {
-  if (!v) return [];
-  return Array.isArray(v) ? v : [v];
-}
-
-type PersonEmbed = {
-  display_name: string;
-  family_branch: string | null;
-  death_date: string | null;
-};
-function toPerson(id: string, e: PersonEmbed | undefined): TimelinePerson | null {
+function toPerson(id: string, e: TimelinePersonEmbed | undefined): TimelinePerson | null {
   if (!e) return null;
   return {
     id,
@@ -44,61 +34,8 @@ export default async function FamilyTimelinePage() {
 
   const supabase = await createClient();
 
-  // Events with their subjects + curated photos.
-  const { data: eventRows } = await supabase
-    .from("events")
-    .select(
-      "id, title, description, event_date, event_circa, event_year, location, " +
-        "event_people(person_id, people!inner(display_name, family_branch, death_date)), " +
-        "event_photos(sort_order, photos!inner(id, storage_path, caption))",
-    )
-    .order("event_year", { ascending: false });
-
-  // Dated archive photos auto-assemble into the timeline. Exclude ones already
-  // curated onto an event (they render under the event instead).
-  const { data: photoRows } = await supabase
-    .from("photos")
-    .select(
-      "id, storage_path, caption, taken_on, circa, " +
-        "photo_people(person_id, people!inner(display_name, family_branch, death_date))",
-    )
-    .eq("is_archival", true)
-    .or("taken_on.not.is.null,circa.not.is.null");
-
-  type RawEvent = {
-    id: string;
-    title: string;
-    description: string | null;
-    event_date: string | null;
-    event_circa: string | null;
-    event_year: number;
-    location: string | null;
-    event_people: { person_id: string; people: PersonEmbed | PersonEmbed[] }[];
-    event_photos: {
-      sort_order: number;
-      photos: { id: string; storage_path: string; caption: string | null } | { id: string; storage_path: string; caption: string | null }[];
-    }[];
-  };
-  type RawPhoto = {
-    id: string;
-    storage_path: string;
-    caption: string | null;
-    taken_on: string | null;
-    circa: string | null;
-    photo_people: { person_id: string; people: PersonEmbed | PersonEmbed[] }[];
-  };
-
-  const events = (eventRows ?? []) as unknown as RawEvent[];
-  const allArchive = (photoRows ?? []) as unknown as RawPhoto[];
-
-  // Photos linked to any event — excluded from the standalone stream.
-  const eventPhotoIds = new Set<string>();
-  for (const ev of events) {
-    for (const ep of ev.event_photos) {
-      for (const p of many(ep.photos)) eventPhotoIds.add(p.id);
-    }
-  }
-  const standalone = allArchive.filter((p) => !eventPhotoIds.has(p.id));
+  // Events, plus the dated archive photos that auto-assemble into the timeline.
+  const { events, photos: standalone } = await fetchTimeline(supabase);
 
   // Sign every photo we'll render (event-curated + standalone) in one batch.
   const photoPathById = new Map<string, string>();

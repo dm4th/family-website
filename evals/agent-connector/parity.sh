@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Parity run (PRD 43 s1b): builds a scratch database with every migration, puts a
+# real PostgREST and the built site in front of it, and compares each tool with
+# the pages. Needs a local Postgres 16 (PGHOST, PGPORT, PGUSER) and a `postgrest`
+# binary (POSTGREST=/path/to/it). SKIP_BUILD=1 reuses the last build made here;
+# LAST_MIGRATION=<prefix> stops the database at an earlier migration.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
+export PARITY_DB="${PARITY_DB:-p43_parity}"
+"$root/supabase/tests/scratch-db.sh" "$PARITY_DB" ${LAST_MIGRATION:-}
+psql -q -d "$PARITY_DB" -v ON_ERROR_STOP=1 -f "$root/supabase/tests/prd43-s1b-fixtures.sql"
+node -e '
+const { generateKeyPairSync } = require("node:crypto");
+const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const jwk = { ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "ES256", use: "sig" };
+require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ privateJwk: privateKey.export({ format: "jwk" }), jwks: { keys: [jwk] } }));
+' "$here/keys.json"
+export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_dummy
+cd "$root"
+[ -n "${SKIP_BUILD:-}" ] || npx next build >/tmp/p43-build.log 2>&1 || { tail -40 /tmp/p43-build.log; exit 1; }
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+PGRST_DB_URI="postgres://authenticator@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/$PARITY_DB" PGRST_DB_SCHEMAS=public PGRST_DB_ANON_ROLE=anon \
+  PGRST_SERVER_PORT=3100 PGRST_JWT_SECRET="$(node -p 'JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1])).jwks)' "$here/keys.json")" \
+  "${POSTGREST:-postgrest}" >/tmp/p43-postgrest.log 2>&1 &
+node "$here/supabase-shim.mjs" http://127.0.0.1:3100 >/tmp/p43-shim.log 2>&1 &
+node "$root/node_modules/next/dist/bin/next" start -p 3043 >/tmp/p43-next.log 2>&1 &
+for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:3043/login && curl -s -o /dev/null http://127.0.0.1:3100/ && break; sleep 0.5; done
+node "$here/parity.mjs"

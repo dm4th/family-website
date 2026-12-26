@@ -5,6 +5,12 @@ import { createClient } from "@/lib/supabase/server";
 import { canManageProperty } from "@/lib/property-auth";
 import { resolveViewer } from "@/lib/guest";
 import { buildIcsFeedLinks, getSiteOrigin } from "@/lib/ics";
+import {
+  calendarWindow,
+  fetchBusyRanges,
+  fetchCalendarProperty,
+  reminderDates,
+} from "@/lib/calendar";
 import { formatPeakWindow, formatStayRange } from "@/lib/dates";
 import {
   Eyebrow,
@@ -24,7 +30,6 @@ import {
   RemindersPanel,
   type ReminderRow,
 } from "./_components/reminders-panel";
-import { expandOccurrences } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -56,13 +61,7 @@ export default async function PropertyCalendarPage({
   } = await supabase.auth.getUser();
   if (!user) notFound();
 
-  const { data: property, error } = await supabase
-    .from("properties")
-    .select(
-      "id, slug, name, location, max_guests, peak_period_ranges",
-    )
-    .eq("slug", slug)
-    .single();
+  const { data: property, error } = await fetchCalendarProperty(supabase, slug);
   if (error || !property) notFound();
 
   // Guests get a redacted busy/free calendar: which dates are taken, but no
@@ -71,9 +70,7 @@ export default async function PropertyCalendarPage({
   // so a guest can't probe a non-granted property's schedule.
   const viewer = await resolveViewer();
   if (viewer?.isGuest) {
-    const { data: busy } = await supabase.rpc("property_busy_ranges", {
-      p_property_id: property.id,
-    });
+    const { data: busy } = await fetchBusyRanges(supabase, property.id);
     const busyBands: CalendarBand[] = (
       (busy ?? []) as { start_date: string; end_date: string }[]
     ).map((r, i) => ({
@@ -122,9 +119,7 @@ export default async function PropertyCalendarPage({
 
   // Pull a generous window so the calendar can scroll freely without refetch.
   // Bookings outside ±6 months are reachable via the agenda list.
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 7, 0);
+  const window = calendarWindow();
 
   const { data: bookingsRaw } = await supabase
     .from("bookings")
@@ -134,8 +129,8 @@ export default async function PropertyCalendarPage({
        profiles:requested_by ( full_name, email )`,
     )
     .eq("property_id", property.id)
-    .gte("end_date", start.toISOString().slice(0, 10))
-    .lte("start_date", end.toISOString().slice(0, 10))
+    .gte("end_date", window.start)
+    .lte("start_date", window.end)
     .order("start_date", { ascending: true });
 
   const bookings = (bookingsRaw ?? []) as unknown as BookingRow[];
@@ -166,25 +161,21 @@ export default async function PropertyCalendarPage({
   // One stored reminder can occupy many squares in the visible window, so the
   // rule is expanded here rather than stored expanded. Same function the feed
   // uses, so the site and a subscribed calendar can't disagree about the date.
-  const windowStart = start.toISOString().slice(0, 10);
-  const windowEnd = end.toISOString().slice(0, 10);
   const reminderBands: CalendarBand[] = reminders.flatMap((r) =>
-    expandOccurrences(r.due_date, r.recurrence, windowStart, windowEnd).map(
-      (iso) => ({
-        id: `reminder-${r.id}-${iso}`,
-        startIso: iso,
-        endIso: iso,
-        status: "approved" as const,
-        kind: "reminder" as const,
-        label: r.title,
-      }),
-    ),
+    reminderDates(r, window).map((iso) => ({
+      id: `reminder-${r.id}-${iso}`,
+      startIso: iso,
+      endIso: iso,
+      status: "approved" as const,
+      kind: "reminder" as const,
+      label: r.title,
+    })),
   );
 
   const peakRanges = (property.peak_period_ranges ?? []) as PeakPeriodRange[];
   const pending = bookings.filter((b) => b.status === "pending");
   const upcomingApproved = bookings.filter(
-    (b) => b.status === "approved" && b.end_date >= start.toISOString().slice(0, 10),
+    (b) => b.status === "approved" && b.end_date >= window.start,
   );
   const myBookings = bookings.filter(
     (b) =>

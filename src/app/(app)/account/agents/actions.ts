@@ -9,8 +9,9 @@ const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 /**
  * Disconnect one agent (PRD 43). Supabase Auth marks the member's consent
  * revoked and deletes every session it issued to that client, so its refresh
- * token dies at once. Its current access token is refused on the very next
- * MCP call too: /api/mcp checks the session still exists (agent_token_live()).
+ * token dies at once. Its current access token stops working too, everywhere:
+ * is_active(), which every table and storage bucket requires, checks that an
+ * agent's session still exists (20261225000001).
  *
  * Runs as the member's own browser session; it can only revoke their grants.
  */

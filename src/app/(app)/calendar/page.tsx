@@ -11,9 +11,15 @@ import {
 import { SubscribeToCalendar } from "@/components/subscribe-to-calendar";
 
 import { MonthCalendar, type CalendarBand } from "../properties/[slug]/calendar/_components/month-calendar";
-import { expandOccurrences } from "@/lib/reminders";
+import {
+  calendarWindow,
+  fetchCalendarBookings,
+  fetchCalendarReminders,
+  reminderDates,
+  type CalendarBookingRow,
+  type CalendarReminderRow,
+} from "@/lib/calendar";
 import { formatStayRange } from "@/lib/dates";
-import type { ReminderRecurrence } from "@/lib/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -25,16 +31,6 @@ const TONES = [
   "var(--accent-advisory)",
   "var(--accent-bronze)",
 ];
-
-type BookingRow = {
-  id: string;
-  property_id: string;
-  start_date: string;
-  end_date: string;
-  status: "pending" | "approved" | "declined" | "cancelled";
-  guest_count: number;
-  profiles: { full_name: string | null; email: string } | null;
-};
 
 export default async function UnifiedCalendarPage() {
   const supabase = await createClient();
@@ -65,22 +61,9 @@ export default async function UnifiedCalendarPage() {
     propertyList.map((p) => [p.id, p.slug]),
   );
 
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 7, 0);
-
-  const { data: bookingsRaw } = await supabase
-    .from("bookings")
-    .select(
-      `id, property_id, start_date, end_date, status, guest_count,
-       profiles:requested_by ( full_name, email )`,
-    )
-    .in("status", ["approved", "pending"])
-    .gte("end_date", start.toISOString().slice(0, 10))
-    .lte("start_date", end.toISOString().slice(0, 10))
-    .order("start_date", { ascending: true });
-
-  const bookings = (bookingsRaw ?? []) as unknown as BookingRow[];
+  const window = calendarWindow();
+  const { data: bookingsRaw } = await fetchCalendarBookings(supabase, window);
+  const bookings = (bookingsRaw ?? []) as unknown as CalendarBookingRow[];
 
   const bands: CalendarBand[] = bookings.map((b) => {
     const name = propertyName.get(b.property_id) ?? "—";
@@ -90,40 +73,25 @@ export default async function UnifiedCalendarPage() {
       id: b.id,
       startIso: b.start_date,
       endIso: b.end_date,
-      status: b.status as "approved" | "pending",
+      status: b.status,
       tone: propertyTone.get(b.property_id),
       label: `${name} · ${person} (${guests})`,
     };
   });
 
-  // Reminders across every property (PRD 32, slice 3). Guests get an empty list
-  // from RLS rather than a filter here, so there is nothing to forget to apply.
-  const { data: remindersRaw } = await supabase
-    .from("property_reminders")
-    .select("id, property_id, title, due_date, recurrence")
-    .order("due_date", { ascending: true });
-  type ReminderRow = {
-    id: string;
-    property_id: string;
-    title: string;
-    due_date: string;
-    recurrence: ReminderRecurrence;
-  };
-  const reminders = (remindersRaw ?? []) as ReminderRow[];
+  // Reminders across every property (PRD 32, slice 3).
+  const { data: remindersRaw } = await fetchCalendarReminders(supabase);
+  const reminders = (remindersRaw ?? []) as CalendarReminderRow[];
 
-  const windowStart = start.toISOString().slice(0, 10);
-  const windowEnd = end.toISOString().slice(0, 10);
   const reminderBands: CalendarBand[] = reminders.flatMap((r) =>
-    expandOccurrences(r.due_date, r.recurrence, windowStart, windowEnd).map(
-      (iso) => ({
-        id: `reminder-${r.id}-${iso}`,
-        startIso: iso,
-        endIso: iso,
-        status: "approved" as const,
-        kind: "reminder" as const,
-        label: `${propertyName.get(r.property_id) ?? "—"} · ${r.title}`,
-      }),
-    ),
+    reminderDates(r, window).map((iso) => ({
+      id: `reminder-${r.id}-${iso}`,
+      startIso: iso,
+      endIso: iso,
+      status: "approved" as const,
+      kind: "reminder" as const,
+      label: `${propertyName.get(r.property_id) ?? "—"} · ${r.title}`,
+    })),
   );
 
   return (
