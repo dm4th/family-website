@@ -91,6 +91,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [x] 43 s1b's migration `20261225000001_agent_disconnect_and_guest_stays.sql` applied to prod **before** PR #81 deploys (done, confirmed by Dan 2026-12-25)
 - [x] 43 s1c's migration `20261226000001_guest_stay.sql` applied to prod, after 43 s1b's and **before** PR #82 deploys (done, confirmed by Dan 2026-12-25)
 - [ ] 43 s2a's migration `20261227000001_agent_bookings.sql` applied to prod **before** PR #83 deploys (the live app keeps working in between)
+- [ ] 43 s2b's migration `20261228000001_agent_property_edits.sql` applied to prod, after 43 s2a's and **before** PR #84 deploys (the live app keeps working in between)
 - [x] 43 s1a's two migrations applied to prod (the trust no-agent-tokens one **before** dynamic registration is turned on), then the **Customize Access Token** hook set to `public.agent_access_token_hook`, then the OAuth server's authorization path set to `/oauth/consent` with dynamic client registration on → 43 s1a's connection tests (steps in PRD 43 → Implementation) (done, confirmed by Dan 2026-12-25)
 - [x] `FINANCE_KEK` added to Vercel **Production only** → 42 s1 (done 2026-12-21)
 - [ ] Dad + Dan each enrolled an **authenticator app** (a passkey too if they like), **right after 44 merges** → 40 s4's migration. Enroll right away: whoever enrolls the first app on an account owns its strong status (decided on PR #69, 2026-11-29). **Dan done 2026-12-13; Dad pending (next week)**

@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Four suites, all run locally. None touches prod, and none can send real email:
+Five suites, all run locally. None touches prod, and none can send real email:
 the site is given a dummy Resend key and a local address, where the emails are
 caught and compared.
 
@@ -57,7 +57,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the fourteen member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -107,6 +107,22 @@ Expect `ALL PASSED` (211 checks). The database half (94 checks):
 supabase/tests/scratch-db.sh s2a
 psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
 ```
+
+## 5. Property edits, reminders and feedback (slice 2b)
+
+`edits.mjs` runs last in `parity.sh`, on the same stack, and expects
+`ALL PASSED` (172 checks). `SUITES="edits"` runs it alone. The database half
+(140 checks), and the comparison of the database's heading finder with the
+site's Markdown parser on random documents:
+
+```bash
+supabase/tests/scratch-db.sh s2b
+psql -d s2b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2b.sql
+node supabase/tests/prd43-s2b-headings.mjs s2b
+```
+
+Each `supabase/tests` suite needs its own fresh database: the harness files
+replace shared helpers when they load.
 
 `scratch-db.sh` builds a database from the migrations for any suite in
 `supabase/tests` written for a full schema.

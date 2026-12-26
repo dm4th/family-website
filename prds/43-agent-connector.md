@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. Slices 2b to 5 are still to build; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. **Slice 2b in progress (PR #84)**: property edits, reminders and feedback. Slices 3 to 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -71,9 +71,10 @@ Every tool is annotated with `readOnlyHint` / `destructiveHint`. **Every tool th
 | **Properties** | `list_properties`, `get_property` (how-to, guidelines, key info, contacts, **video summaries, steps and timing tags** from 41), `search_how_to` | members: all properties. **Guests: properties they have a `property_guests` grant for.** Grants come from a stay or an upcoming reservation and persist, which matches "ever stayed or upcoming". |
 | **Calendar** | `get_calendar`, `get_availability`, `request_booking`, `cancel_my_booking` | members. **Guests: `get_calendar` returns only bookings they're on** (see the RLS change). Guests can't request bookings, the same as on the site. |
 | **Admin: bookings** | `list_pending_requests`, `approve_booking`, `decline_booking` (with a note) | **property admins and site admins** (`canManageProperty()`), the same people who approve on the site. Dad's agent can review and approve. |
-| **Admin: site** *(slice 3)* | `list_members`, `list_feedback`, `invite_member` (two-step) | site admins |
+| **Admin: site** *(slice 3)* | `list_members`, `list_feedback`, `invite_member`, inviting a guest to a stay, setting a property's status (each change two-step). **Changing roles, deactivating people and resetting sign-ins stay on the site only.** | site admins |
 | **Family history** | `search_directory`, `get_person`, `search_family_history` (stories, timeline, tree) | members. **Guests: none**, because the site closes the directory, tree, stories and timeline to guests |
-| **Wiki edits** | `update_property_how_to`, `add_reminder`, `submit_feedback` | members (`recordRevision()`, attributed "via <agent>") |
+| **Property edits** | `add_property_how_to`, `update_property_how_to`, `add_property_contact`, `update_property_contact`, `add_reminder` | members and admins, attributed "via <agent>". Guests: none |
+| **Feedback** | `submit_feedback` | members and admins |
 | **Finances** *(slice 4)* | see "Finance tooling scope" | the owner, plus people the owner has shared with, as on the site |
 | **Trust documents** *(slice 5, replaces PRD 07)* | `list_trust_documents`, `search_trust`, `get_trust_document_text` (audited, with confirmation). They serve [40](40-trust-document-vault.md) slice 5's approved summaries and facts plus page text. | people with a PRD 40 grant or managers, as on the site. **Agents need a separate, unticked per-agent trust opt-in** at consent (strong session), the same shape as finance. Every read lands in `trust_document_events` |
 
@@ -125,8 +126,8 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
    - `get_property` includes video summaries once 41 slice 2 exists. Until then it returns titles and links.
 3. **Slice 2: writes and booking approval**, split in two (2026-12-26). **Claude Security plugin scan before each ships.**
    - **Slice 2a: bookings.** `request_booking`, `cancel_my_booking`, `approve_booking`, `decline_booking`.
-   - **Slice 2b: wiki edits.** `update_property_how_to`, `add_reminder`, `submit_feedback`.
-4. **Slice 3: site-admin tools**, after 2a and 2b.
+   - **Slice 2b: property edits, reminders and feedback.** One section of the how-to or house rules at a time, contacts (no deleting), `add_reminder`, `submit_feedback`.
+4. **Slice 3: site-admin tools**, after 2a and 2b. Includes inviting a guest to a stay and setting a property's status (Dan, 2026-12-26). Changing roles, deactivating people and resetting sign-ins stay on the site only.
 5. **Slice 4: finances**, after 42 slices 1–3 and 44. Adds the consent opt-in box (strong session) and `agent_finance_access`.
 6. **Slice 5: trust documents**, after 40 slices 4–5. Adds the trust opt-in box. **Replaces PRD 07** (Dan, 2026-11-28).
 
@@ -347,6 +348,51 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Open follow-ups**
 - No tool changes a stay's dates: cancel and ask again, as on the site.
 - Nothing on the site shows "via <agent>" beside a booking's history yet, because no page shows that history.
+
+### Slice 2b (PR #84, in progress): property edits, reminders and feedback
+
+**What shipped**
+
+| Tool | What it does | On the site |
+|---|---|---|
+| `add_property_how_to` | adds text to the how-to or house rules: at the end of a named section, or as a new section at the end of the field | the property's edit form |
+| `update_property_how_to` | replaces the text of one named section | the same |
+| `add_property_contact` | adds a contact | Add a contact |
+| `update_property_contact` | changes only the details it's given; an empty one is cleared | Edit a contact |
+| `add_reminder` | adds a reminder | Add a reminder |
+| `submit_feedback` | sends feedback, with the same emails | Send Feedback |
+
+- For members and admins. Guests get none of them.
+- They follow the pattern set in slice 2a: preview, then the same call with the confirmation; the change, its history entry and the log row in one transaction; "via <agent>" in history; a repeat changes nothing and sends nothing.
+- **No tool deletes anything, or replaces or clears a whole field.** That's enforced in the database: an agent's token can't write `properties`, `property_contacts`, `property_reminders` or `feedback` directly, only through `agent_change()`. Browser sessions aren't affected.
+- **One set of rules for pages and tools.** Adding and editing a contact, adding a reminder and sending feedback run the same database function from the page (`save_change()`) and from an agent (`agent_change()`).
+- **Migration** [20261228000001_agent_property_edits.sql](../supabase/migrations/20261228000001_agent_property_edits.sql). Not applied to prod yet.
+
+**How sections work**
+- A section is a heading and the text under it, up to the next heading of any size. A smaller heading inside it is its own section, and keeps its text.
+- The database finds headings the way the site's Markdown renderer does, so a `#` inside a code block isn't one. Names match without regard to case, spacing, emphasis or a final colon.
+- If a name matches more than one section, or none, the tool refuses and lists the sections there are.
+- Everything outside the edited section stays the same, byte for byte, including line endings. An edit that would change what any other heading is (an unclosed code block, say) is refused.
+- A new section takes the size the field's other sections use, or `##` in an empty field.
+- The preview has the exact text to be saved, its field and section and, for an update, the text it replaces. If that field changes before the confirmation, the tool refuses and asks for a new preview. Changes to other fields don't matter.
+
+**Decisions made during build**
+- **The rules for sections are in the database, not the route**, so they hold however an agent's token is used.
+- **An identical contact, reminder, piece of feedback or added text is refused** for an agent, so a second conversation can't add it twice.
+- **Feedback has no history entry**, as on the site: members can read history, and only admins and the sender can read feedback.
+- Added text can be up to 20,000 characters. Saved Markdown goes through the site's one renderer, which shows raw HTML as plain text and removes unsafe links, whoever wrote it.
+
+**Verification so far** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- **Edits run** (`edits.mjs`): 172 checks, all pass. Guest, member, property admin and site admin, through the tool and through the site where both exist.
+- **Database suite** (`supabase/tests/prd43-s2b.sql`): 140 checks, all pass.
+- **Headings test** (`prd43-s2b-headings.mjs`): about 90,000 random documents compared with the site's Markdown parser. One differs (an empty bullet straight after indented code that follows a quote).
+- The parity run (222), bookings run (211) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
+
+**Rollout:** apply after `20261227000001`, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved.
+
+**Still to do**
+- What the property form does when the page changes while someone has it open (with Dan).
+- The Claude Security scan.
 
 ## Open follow-ups
 
