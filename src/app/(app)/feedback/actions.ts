@@ -2,10 +2,10 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { notifyFeedbackSubmitted } from "@/lib/notifications/feedback";
+import { saveChange } from "@/lib/property-changes";
 import type { FeedbackCategory } from "@/lib/db/schema";
 
 const CATEGORIES: FeedbackCategory[] = ["idea", "problem", "other"];
-const MAX_MESSAGE = 2000;
 
 export type FeedbackFormState =
   | { status: "idle" }
@@ -21,8 +21,8 @@ function readText(formData: FormData, key: string): string | null {
 
 /**
  * Submit a feedback note. Any signed-in user — member OR guest — may call this
- * (the RLS insert policy deliberately omits the `not is_guest()` gate). We write
- * the row with `created_by = auth.uid()`, then fire a best-effort admin email
+ * (feedback is the one thing guests may write). The database checks the message
+ * and saves it as the caller's own; then we fire a best-effort admin email
  * whose failure can never fail the submission.
  */
 export async function submitFeedback(
@@ -46,27 +46,18 @@ export async function submitFeedback(
         : "idea"
     ) as FeedbackCategory;
 
-    const message = readText(formData, "message");
-    if (!message) {
-      return { status: "error", message: "Please write a short message." };
-    }
-    if (message.length > MAX_MESSAGE) {
-      return {
-        status: "error",
-        message: "That's a bit long. Please keep it under 2000 characters.",
-      };
-    }
+    const message = readText(formData, "message") ?? "";
 
     // Auto-captured on the client from the page they were on. Optional.
     const pageUrl = readText(formData, "page_url");
 
-    const { error } = await supabase.from("feedback").insert({
-      category,
-      message,
-      page_url: pageUrl,
-      created_by: user.id,
-    });
-    if (error) return { status: "error", message: error.message };
+    const saved = await saveChange(
+      supabase,
+      "submit_feedback",
+      { category, message, page_url: pageUrl },
+      "Could not send your feedback. Please try again.",
+    );
+    if (!saved.ok) return { status: "error", message: saved.message };
 
     // Best-effort: alert admins. Never let a mail failure fail the submission.
     await notifyFeedbackSubmitted(supabase, {
@@ -74,6 +65,7 @@ export async function submitFeedback(
       message,
       pageUrl,
       submittedBy: user.id,
+      submitterEmail: user.email ?? null,
     });
 
     return { status: "sent" };

@@ -24,6 +24,8 @@ export type AgentIdentity = {
   userId: string;
   clientId: string;
   sessionId: string;
+  /** The address on their sign-in, as Supabase Auth signed it. */
+  email: string | null;
 };
 
 // One verifier client per server instance, so the JWKS it fetches is cached
@@ -75,7 +77,8 @@ export function checkAgentClaims(
   if (claims.is_anonymous === true) return null;
   if (!audienceList(claims.aud).includes(CONNECTOR_AUDIENCE)) return null;
   if (typeof claims.exp !== "number" || claims.exp <= nowSeconds) return null;
-  return { userId: sub, clientId, sessionId };
+  const email = typeof claims.email === "string" ? claims.email : null;
+  return { userId: sub, clientId, sessionId, email };
 }
 
 /** The verifyToken callback for withMcpAuth. */

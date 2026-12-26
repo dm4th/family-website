@@ -1,7 +1,7 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { refreshPropertyPages, saveChange } from "@/lib/property-changes";
 import { recordRevision } from "@/lib/revisions";
 import {
   PROPERTY_CONTACT_KINDS,
@@ -34,76 +34,32 @@ function readKind(formData: FormData): PropertyContactKind {
     : "on_the_ground";
 }
 
+/** Every field, as the form has it. */
+function readContact(formData: FormData) {
+  return {
+    label: readText(formData, "label"),
+    kind: readKind(formData),
+    name: readText(formData, "name"),
+    phone: readText(formData, "phone"),
+    email: readText(formData, "email"),
+    notes: readText(formData, "notes"),
+  };
+}
+
 export async function addPropertyContact(
   propertyId: string,
   propertySlug: string,
   _prev: ContactFormState,
   formData: FormData,
 ): Promise<ContactFormState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-  if (authError || !user) {
-    return { status: "error", message: "Not signed in" };
-  }
-
-  const label = readText(formData, "label");
-  if (!label) {
-    return { status: "error", message: "Label is required." };
-  }
-
-  // Place at the end of the list.
-  const { data: maxRow } = await supabase
-    .from("property_contacts")
-    .select("sort_order")
-    .eq("property_id", propertyId)
-    .order("sort_order", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const next = {
-    property_id: propertyId,
-    label,
-    kind: readKind(formData),
-    name: readText(formData, "name"),
-    phone: readText(formData, "phone"),
-    email: readText(formData, "email"),
-    notes: readText(formData, "notes"),
-    sort_order: (maxRow?.sort_order ?? 0) + 10,
-    updated_by: user.id,
-  };
-
-  const { data: inserted, error: insertErr } = await supabase
-    .from("property_contacts")
-    .insert(next)
-    .select("id")
-    .single();
-  if (insertErr || !inserted) {
-    return {
-      status: "error",
-      message: insertErr?.message ?? "Could not add contact.",
-    };
-  }
-
-  await recordRevision({
-    entityType: "property_contact",
-    entityId: inserted.id,
-    changedBy: user.id,
-    before: {},
-    after: {
-      label: next.label,
-      kind: next.kind,
-      name: next.name,
-      phone: next.phone,
-      email: next.email,
-      notes: next.notes,
-    },
-  });
-
-  revalidatePath(`/properties/${propertySlug}`);
-  revalidatePath(`/properties/${propertySlug}/edit`);
+  const saved = await saveChange(
+    await createClient(),
+    "add_property_contact",
+    { property_id: propertyId, ...readContact(formData) },
+    "Could not add contact.",
+  );
+  if (!saved.ok) return { status: "error", message: saved.message };
+  refreshPropertyPages(propertySlug);
   return { status: "saved" };
 }
 
@@ -113,64 +69,14 @@ export async function updatePropertyContact(
   _prev: ContactFormState,
   formData: FormData,
 ): Promise<ContactFormState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-  if (authError || !user) {
-    return { status: "error", message: "Not signed in" };
-  }
-
-  const { data: current, error: currentErr } = await supabase
-    .from("property_contacts")
-    .select("label, kind, name, phone, email, notes")
-    .eq("id", contactId)
-    .single();
-  if (currentErr || !current) {
-    return { status: "error", message: "Contact not found." };
-  }
-
-  const label = readText(formData, "label");
-  if (!label) {
-    return { status: "error", message: "Label is required." };
-  }
-
-  const next = {
-    label,
-    kind: readKind(formData),
-    name: readText(formData, "name"),
-    phone: readText(formData, "phone"),
-    email: readText(formData, "email"),
-    notes: readText(formData, "notes"),
-    updated_by: user.id,
-  };
-
-  const { error: updateErr } = await supabase
-    .from("property_contacts")
-    .update(next)
-    .eq("id", contactId);
-  if (updateErr) {
-    return { status: "error", message: updateErr.message };
-  }
-
-  await recordRevision({
-    entityType: "property_contact",
-    entityId: contactId,
-    changedBy: user.id,
-    before: current,
-    after: {
-      label: next.label,
-      kind: next.kind,
-      name: next.name,
-      phone: next.phone,
-      email: next.email,
-      notes: next.notes,
-    },
-  });
-
-  revalidatePath(`/properties/${propertySlug}`);
-  revalidatePath(`/properties/${propertySlug}/edit`);
+  const saved = await saveChange(
+    await createClient(),
+    "update_property_contact",
+    { contact_id: contactId, ...readContact(formData) },
+    "Could not save the contact.",
+  );
+  if (!saved.ok) return { status: "error", message: saved.message };
+  refreshPropertyPages(propertySlug);
   return { status: "saved" };
 }
 
@@ -206,6 +112,5 @@ export async function deletePropertyContact(
     });
   }
 
-  revalidatePath(`/properties/${propertySlug}`);
-  revalidatePath(`/properties/${propertySlug}/edit`);
+  refreshPropertyPages(propertySlug);
 }

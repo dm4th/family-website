@@ -10,10 +10,9 @@
  * as by RLS.
  */
 
-import { revalidatePath } from "next/cache";
-
 import { createClient } from "@/lib/supabase/server";
 import { resolveViewer } from "@/lib/guest";
+import { refreshReminderPages, saveChange } from "@/lib/property-changes";
 import { recordRevision } from "@/lib/revisions";
 import { isReminderRecurrence, parseYmd } from "@/lib/reminders";
 import type { ReminderRecurrence } from "@/lib/db/schema";
@@ -75,55 +74,24 @@ function readReminder(formData: FormData): ReminderInput | { error: string } {
   };
 }
 
-/** Everything a reminder change touches, so the calendars don't go stale. */
-function revalidateReminder(slug: string) {
-  revalidatePath(`/properties/${slug}`);
-  revalidatePath(`/properties/${slug}/calendar`);
-  revalidatePath("/calendar");
-}
-
 export async function addPropertyReminder(
   propertyId: string,
   propertySlug: string,
   _prev: ReminderFormState,
   formData: FormData,
 ): Promise<ReminderFormState> {
-  const viewer = await resolveViewer();
-  if (!viewer) return { status: "error", message: "Not signed in" };
-  if (viewer.isGuest) {
-    return { status: "error", message: "Guests can't add reminders." };
-  }
-
   const input = readReminder(formData);
   if ("error" in input) return { status: "error", message: input.error };
 
-  const supabase = await createClient();
-  const { data: inserted, error } = await supabase
-    .from("property_reminders")
-    .insert({
-      property_id: propertyId,
-      ...input,
-      created_by: viewer.userId,
-      updated_by: viewer.userId,
-    })
-    .select("id")
-    .single();
-  if (error || !inserted) {
-    return {
-      status: "error",
-      message: error?.message ?? "Could not save the reminder.",
-    };
-  }
+  const saved = await saveChange(
+    await createClient(),
+    "add_reminder",
+    { property_id: propertyId, ...input },
+    "Could not save the reminder.",
+  );
+  if (!saved.ok) return { status: "error", message: saved.message };
 
-  await recordRevision({
-    entityType: "property_reminder",
-    entityId: inserted.id,
-    changedBy: viewer.userId,
-    before: {},
-    after: input,
-  });
-
-  revalidateReminder(propertySlug);
+  refreshReminderPages(propertySlug);
   return {
     status: "saved",
     saved: { title: input.title, dueDate: input.due_date },
@@ -171,7 +139,7 @@ export async function updatePropertyReminder(
     after: input,
   });
 
-  revalidateReminder(propertySlug);
+  refreshReminderPages(propertySlug);
   return {
     status: "saved",
     saved: { title: input.title, dueDate: input.due_date },
@@ -209,5 +177,5 @@ export async function deletePropertyReminder(
     });
   }
 
-  revalidateReminder(propertySlug);
+  refreshReminderPages(propertySlug);
 }

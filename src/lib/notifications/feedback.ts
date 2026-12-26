@@ -29,7 +29,7 @@ import type { FeedbackCategory } from "@/lib/db/schema";
  * adds fixed addresses, e.g. Claude's intake inbox, which triages problem
  * reports into `bugs/`. These come from env rather than `profiles`, so guest
  * submissions reach them too. Reply-To is the submitter's session email (see
- * `loadSubmitter`), so any recipient can answer them directly.
+ * `submitterEmail`), so any recipient can answer them directly.
  */
 
 type Client = SupabaseClient;
@@ -39,6 +39,13 @@ export type FeedbackNotificationInput = {
   message: string;
   pageUrl: string | null;
   submittedBy: string;
+  /**
+   * The address on the submitter's verified sign-in, NOT `profiles.email`.
+   * Users can edit their own profile row (only `role`/`deactivated_at` are
+   * guarded), so a profile email could be set to another family member's
+   * address, and the intake inbox trusts Reply-To as the reporter's identity.
+   */
+  submitterEmail: string | null;
 };
 
 /** Site-admin email addresses, deduped and non-empty, minus the submitter. */
@@ -80,42 +87,31 @@ function mergeRecipients(...lists: string[][]): string[] {
   return [...byEmail.values()];
 }
 
-/**
- * The submitter's display name (generic fallback) and email.
- *
- * The email comes from the verified auth session, NOT `profiles.email`. Users
- * can edit their own profile row (only `role`/`deactivated_at` are guarded),
- * so a profile email could be set to another family member's address. The
- * intake inbox trusts Reply-To as the reporter's identity, so it must be the
- * session's own address. Null if the session doesn't match the submitter.
- */
-async function loadSubmitter(
+/** The submitter's display name, with a generic fallback. */
+async function loadSubmitterName(
   supabase: Client,
   profileId: string,
-): Promise<{ name: string; email: string | null }> {
-  const [{ data }, { data: auth }] = await Promise.all([
-    supabase.from("profiles").select("full_name").eq("id", profileId).maybeSingle(),
-    supabase.auth.getUser(),
-  ]);
-  const sessionUser = auth?.user;
-  return {
-    name: (data?.full_name as string | null)?.trim() || "A family member",
-    email:
-      sessionUser && sessionUser.id === profileId
-        ? sessionUser.email?.trim() || null
-        : null,
-  };
+): Promise<string> {
+  const { data } = await supabase
+    .from("profiles")
+    .select("full_name")
+    .eq("id", profileId)
+    .maybeSingle();
+  return (data?.full_name as string | null)?.trim() || "A family member";
 }
 
-/** New feedback landed → alert the admins so nothing is lost. */
+/**
+ * New feedback landed → alert the admins so nothing is lost. True if every
+ * email went out, or there was no one to email.
+ */
 export async function notifyFeedbackSubmitted(
   supabase: Client,
   input: FeedbackNotificationInput,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    const [admins, submitter] = await Promise.all([
+    const [admins, submitterName] = await Promise.all([
       loadAdminEmails(supabase, input.submittedBy),
-      loadSubmitter(supabase, input.submittedBy),
+      loadSubmitterName(supabase, input.submittedBy),
     ]);
     // Admins share one message; each extra recipient gets its own copy, so an
     // outside inbox (e.g. Claude's intake) never sees the admins' addresses.
@@ -123,8 +119,7 @@ export async function notifyFeedbackSubmitted(
     const extras = mergeRecipients(extraFeedbackRecipients()).filter(
       (address) => !adminKeys.has(address.toLowerCase()),
     );
-    if (admins.length === 0 && extras.length === 0) return;
-    const submitterName = submitter.name;
+    if (admins.length === 0 && extras.length === 0) return true;
 
     const origin = await getSiteOrigin();
     const ctx: FeedbackEmailContext = {
@@ -141,13 +136,15 @@ export async function notifyFeedbackSubmitted(
         subject: email.subject,
         html: email.html,
         text: email.text,
-        replyTo: submitter.email ?? undefined,
+        replyTo: input.submitterEmail?.trim() || undefined,
       });
-    await Promise.all([
-      admins.length > 0 ? send(admins) : null,
+    const sent = await Promise.all([
+      ...(admins.length > 0 ? [send(admins)] : []),
       ...extras.map((address) => send([address])),
     ]);
+    return sent.every((s) => s.ok);
   } catch (err) {
     console.error("[notify] feedback-submitted failed:", err);
+    return false;
   }
 }

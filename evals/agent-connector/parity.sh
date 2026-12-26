@@ -3,6 +3,7 @@
 # real PostgREST and the built site in front of it, and compares each tool with
 # the pages. Needs a local Postgres 16 (PGHOST, PGPORT, PGUSER) and a `postgrest`
 # binary (POSTGREST=/path/to/it). SKIP_BUILD=1 reuses the last build made here;
+# SUITES="edits" runs just that one;
 # LAST_MIGRATION=<prefix> stops the database at an earlier migration.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
@@ -24,8 +25,7 @@ PGRST_DB_URI="postgres://authenticator@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/$PAR
   "${POSTGREST:-postgrest}" >/tmp/p43-postgrest.log 2>&1 &
 node "$here/supabase-shim.mjs" http://127.0.0.1:3100 >/tmp/p43-shim.log 2>&1 &
 # Email goes to the shim's outbox, never to anyone: a dummy key and a local address.
-RESEND_API_KEY=re_test RESEND_BASE_URL=http://127.0.0.1:54321/resend RESEND_FROM_EMAIL="Test <test@test.local>" \
+RESEND_API_KEY=re_test RESEND_BASE_URL=http://127.0.0.1:54321/resend RESEND_FROM_EMAIL="Test <test@test.local>" FEEDBACK_EXTRA_RECIPIENTS=intake@test.local \
 node "$root/node_modules/next/dist/bin/next" start -p 3043 >/tmp/p43-next.log 2>&1 &
 for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:3043/login && curl -s -o /dev/null http://127.0.0.1:3100/ && break; sleep 0.5; done
-node "$here/parity.mjs"
-node "$here/bookings.mjs"
+for suite in ${SUITES:-parity bookings edits}; do node "$here/$suite.mjs"; done

@@ -42,7 +42,8 @@ export function quoted(from: string, text: string | null) {
 type Outcome<T> =
   | ({ outcome: "preview"; confirm_token: string; expires_at: string } & T)
   | ({ outcome: "done" | "repeat" } & T)
-  | { outcome: "refused"; message: string };
+  /** `sections`: the headings there are, when the one asked for isn't clear. */
+  | { outcome: "refused"; message: string; sections?: string[] };
 
 /** Call a two-step database function. It logs the call itself. */
 export async function callTwoStep<T>(
