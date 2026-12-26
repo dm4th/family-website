@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a in progress (PR #83)**: booking tools, built and tested, waiting for its Claude Security scan. Slices 2b to 5 are still to build; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. Slices 2b to 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -340,7 +340,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Database suite** (`supabase/tests/prd43-s2a.sql`): 94 checks, all pass.
 - The parity run (222) and the end-to-end run (22) pass, and slice 1a's two database suites. Ten older suites in `supabase/tests` print the same results with and without the migration.
 - Walked in a browser against a scratch database: declining with a note at phone size, the maintenance hint, a retired home's calendar.
-- **Claude Security scan of this branch: not run yet.** The PR stays a draft until it has.
+- **Claude Security scan** of this branch's changes ran on 2026-12-26 (medium effort, all 32 changed files), and everything it raised is resolved.
 
 **Rollout:** apply the migration, **then** deploy. The live app keeps working in between: the build on `main` was run on the new schema, the parity run passed (222), and requesting, cancelling, approving and declining all saved. The new app needs the migration first, or no booking can be saved.
 
