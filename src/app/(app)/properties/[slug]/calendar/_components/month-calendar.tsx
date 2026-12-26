@@ -93,7 +93,7 @@ function eachDayInclusive(start: Date, end: Date): Date[] {
 function eachStayNight(startIso: string, endIsoExclusive: string): Date[] {
   // Half-open [start, end). The day stored as end_date is checkout, not a
   // stay night, so the booking band stops before it. This matches what
-  // findOverlappingBookings expects on the conflict-math side.
+  // change_booking() expects on the conflict-math side.
   const s = fromIso(startIso);
   const e = fromIso(endIsoExclusive);
   if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return [];

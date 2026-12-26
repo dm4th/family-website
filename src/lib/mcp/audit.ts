@@ -1,6 +1,8 @@
 // Agent tool-call audit (PRD 43). Every MCP tool call writes one row to
 // agent_tool_calls through the agent's OWN client: RLS only lets an agent
-// token insert a row for its own user and its own client_id.
+// token insert a row for its own user and its own client_id. A tool that
+// changes something is logged by the database function that makes the change;
+// only its failures and early refusals are written from here.
 
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
