@@ -5,7 +5,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { ReminderRecurrence } from "@/lib/db/schema";
-import { formatStayRange } from "@/lib/dates";
+import { formatShortDate, formatStayRange } from "@/lib/dates";
 import { displayName } from "@/lib/display-name";
 import { expandOccurrences, todayIso } from "@/lib/reminders";
 
@@ -141,6 +141,14 @@ export function fetchMyStays(supabase: SupabaseClient) {
   return supabase.rpc("my_stays");
 }
 
+/**
+ * "Jan 4 – 7, 2027 (leave Jan 8)": the nights, plus the checkout day, which is
+ * the date the guest's own page shows.
+ */
+export function stayDates(startIso: string, endIso: string): string {
+  return `${formatStayRange(startIso, endIso)} (leave ${formatShortDate(endIso)})`;
+}
+
 /** A stay a host can link a guest to. */
 export type StayOption = { id: string; propertyId: string; label: string };
 
@@ -175,7 +183,7 @@ export async function fetchStayOptions(
     id: b.id,
     propertyId: b.property_id,
     label: [
-      formatStayRange(b.start_date, b.end_date),
+      stayDates(b.start_date, b.end_date),
       displayName(b.profiles?.full_name),
       ...(b.status === "pending" ? ["awaiting approval"] : []),
     ].join(" · "),

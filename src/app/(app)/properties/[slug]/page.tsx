@@ -10,8 +10,7 @@ import {
   groupContacts,
   type ContactRow,
 } from "@/lib/properties";
-import { fetchStayOptions, type StayOption } from "@/lib/calendar";
-import { formatStayRange } from "@/lib/dates";
+import { fetchStayOptions, stayDates, type StayOption } from "@/lib/calendar";
 import { resolveViewer } from "@/lib/guest";
 import { Markdown } from "@/components/markdown";
 import { AddPhotosModal } from "@/components/add-photos-modal";
@@ -135,7 +134,7 @@ export default async function PropertyDetailPage({
             ? {
                 id: r.booking_id as string,
                 propertyId: property.id,
-                label: `${formatStayRange(stay.start_date, stay.end_date)}${called ? ` · ${stay.status}` : ""}`,
+                label: `${stayDates(stay.start_date, stay.end_date)}${called ? ` · ${stay.status}` : ""}`,
               }
             : null,
         profileId: r.profile_id as string,
