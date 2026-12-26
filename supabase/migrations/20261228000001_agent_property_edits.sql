@@ -41,6 +41,7 @@ $$;
 -- ============================================================================
 
 -- Tabs to spaces, to the next multiple of four, for looking at a line's shape.
+-- Only the start of a line matters for that.
 create or replace function public.md_expand_tabs(p_line text)
 returns text
 language plpgsql
@@ -52,7 +53,7 @@ declare
 begin
   loop
     v_at := strpos(p_line, E'\t');
-    exit when v_at = 0;
+    exit when v_at = 0 or v_at > 100;
     p_line := overlay(p_line placing repeat(' ', 4 - (v_at - 1) % 4) from v_at for 1);
   end loop;
   return p_line;
