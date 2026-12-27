@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. **Slice 2b in progress (PR #84)**: property edits, reminders and feedback. Slices 3 to 5 are still to build; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. **Slice 2b built 2026-12-27 (PR #84)**: property edits, reminders and feedback. Slices 3 to 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -349,7 +349,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - No tool changes a stay's dates: cancel and ask again, as on the site.
 - Nothing on the site shows "via <agent>" beside a booking's history yet, because no page shows that history.
 
-### Slice 2b (PR #84, in progress): property edits, reminders and feedback
+### Slice 2b (PR #84, built 2026-12-27): property edits, reminders and feedback
 
 **What shipped**
 
@@ -388,17 +388,15 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Feedback has no history entry**, as on the site: members can read history, and only admins and the sender can read feedback.
 - Added text can be up to 20,000 characters. Saved Markdown goes through the site's one renderer, which shows raw HTML as plain text and removes unsafe links, whoever wrote it.
 
-**Verification so far** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - **Edits run** (`edits.mjs`): 194 checks, all pass. Guest, member, property admin and site admin, through the tool and through the site where both exist, and saving a form that was open while the page changed.
 - **Open forms run** (`open-forms.mjs`): 14 checks in a real browser, all pass. The edit form, a contact and Smart Intake, each while the page changes underneath.
 - **Database suite** (`supabase/tests/prd43-s2b.sql`): 141 checks, all pass.
 - **Headings test** (`prd43-s2b-headings.mjs`): about 90,000 random documents compared with the site's Markdown parser. One differs (an empty bullet straight after indented code that follows a quote).
 - The parity run (222), bookings run (223) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
+- **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 37 changed files), and everything it raised is resolved.
 
-**Rollout:** apply after `20261227000001`, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved.
-
-**Still to do**
-- The Claude Security scan.
+**Rollout:** apply after `20261227000001`, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved. A property form left open across the deploy asks for a reload when it's saved.
 
 ## Open follow-ups
 
