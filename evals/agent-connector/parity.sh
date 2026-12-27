@@ -23,6 +23,9 @@ PGRST_DB_URI="postgres://authenticator@${PGHOST:-127.0.0.1}:${PGPORT:-5432}/$PAR
   PGRST_SERVER_PORT=3100 PGRST_JWT_SECRET="$(node -p 'JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1])).jwks)' "$here/keys.json")" \
   "${POSTGREST:-postgrest}" >/tmp/p43-postgrest.log 2>&1 &
 node "$here/supabase-shim.mjs" http://127.0.0.1:3100 >/tmp/p43-shim.log 2>&1 &
+# Email goes to the shim's outbox, never to anyone: a dummy key and a local address.
+RESEND_API_KEY=re_test RESEND_BASE_URL=http://127.0.0.1:54321/resend RESEND_FROM_EMAIL="Test <test@test.local>" \
 node "$root/node_modules/next/dist/bin/next" start -p 3043 >/tmp/p43-next.log 2>&1 &
 for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:3043/login && curl -s -o /dev/null http://127.0.0.1:3100/ && break; sleep 0.5; done
 node "$here/parity.mjs"
+node "$here/bookings.mjs"

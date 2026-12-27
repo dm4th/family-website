@@ -176,19 +176,24 @@ export function bookingPendingRequesterEmail(
   };
 }
 
-/** To the requester: their request was declined by an admin. */
+/** To the requester: their request was declined, with the admin's note if any. */
 export function bookingDeclinedEmail(
   ctx: BookingEmailContext,
+  declineNote: string | null,
 ): RenderedEmail {
   const heading = `Your ${ctx.propertyName} booking request wasn't approved`;
+  const details = baseDetails(ctx);
+  if (declineNote) details.push({ label: "Reason", value: declineNote });
   const content = {
     preview: `Update on your ${ctx.propertyName} request`,
     heading,
     paragraphs: [
-      `Your request for ${ctx.propertyName} wasn't approved this time. It may have conflicted with another stay, or fallen in a peak period that's spoken for.`,
+      declineNote
+        ? `Your request for ${ctx.propertyName} wasn't approved this time. The reason they gave is below.`
+        : `Your request for ${ctx.propertyName} wasn't approved this time. It may have conflicted with another stay, or fallen in a peak period that's spoken for.`,
       "Open the calendar to see what's available and request different dates.",
     ],
-    details: baseDetails(ctx),
+    details,
     cta: { label: "Find Open Dates", url: ctx.calendarUrl },
   };
   return {

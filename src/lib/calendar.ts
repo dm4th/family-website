@@ -96,7 +96,7 @@ export function fetchBusyRanges(supabase: SupabaseClient, propertyId: string) {
 export function fetchCalendarProperty(supabase: SupabaseClient, slug: string) {
   return supabase
     .from("properties")
-    .select("id, slug, name, location, max_guests, peak_period_ranges")
+    .select("id, slug, name, location, status, max_guests, peak_period_ranges")
     .eq("slug", slug)
     .single();
 }

@@ -44,6 +44,10 @@ create table auth.users (
   raw_user_meta_data jsonb not null default '{}',
   created_at timestamptz not null default now()
 );
+create table auth.oauth_clients (
+  id uuid primary key,
+  client_name text
+);
 create table auth.sessions (
   id uuid primary key default extensions.gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,

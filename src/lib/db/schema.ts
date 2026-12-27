@@ -654,6 +654,10 @@ export const revisions = pgTable(
       onDelete: "set null",
     }),
     diff: jsonb("diff").notNull(),
+    // The agent app that made the change (PRD 43). The database fills these in
+    // from the token; null for a browser.
+    viaClientId: text("via_client_id"),
+    viaAgent: text("via_agent"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -777,6 +781,7 @@ export const bookings = pgTable(
     }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     cancellationNotes: text("cancellation_notes"),
+    declineNote: text("decline_note"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

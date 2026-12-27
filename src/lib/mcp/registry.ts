@@ -6,8 +6,10 @@
 // through the user's own JWT, so RLS and the site's helpers still decide
 // what it can read or change.
 //
-// Every call is audited (see audit.ts). If the audit row can't be written the
-// call fails, so nothing an agent does goes unrecorded.
+// Every call that reaches a tool is audited (see audit.ts). For a read, the row
+// is written after it, and if it can't be the answer is withheld. For a change,
+// the database logs the call in the same transaction as the change, so neither
+// exists without the other; the tool returns a LoggedAnswer (see two-step.ts).
 //
 // Results are structured data (JSON), never prose instructions: text other
 // family members wrote travels as data the agent can quote, not as something
@@ -36,6 +38,17 @@ export type ToolData = Record<string, unknown>;
 /** Thrown by a tool to refuse (not allowed, not found) rather than fail. */
 export class ToolRefusal extends Error {}
 
+/** Thrown when a tool failed and there's something useful to say about it. */
+export class ToolFailure extends Error {}
+
+/** The answer of a call the database has already logged. */
+export class LoggedAnswer {
+  constructor(
+    readonly data: ToolData,
+    readonly isError = false,
+  ) {}
+}
+
 export type ToolDef<S extends z.ZodObject> = {
   name: string;
   title: string;
@@ -49,7 +62,7 @@ export type ToolDef<S extends z.ZodObject> = {
     idempotentHint?: boolean;
     openWorldHint?: boolean;
   };
-  run: (args: z.infer<S>, ctx: AgentContext) => Promise<ToolData>;
+  run: (args: z.infer<S>, ctx: AgentContext) => Promise<ToolData | LoggedAnswer>;
 };
 
 /** A tool with its input type erased, so a mixed list can be registered. */
@@ -86,7 +99,11 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): AnyTool {
           let data: ToolData;
           let status: "ok" | "error" | "refused" = "ok";
           try {
-            data = await def.run(args as z.infer<S>, ctx);
+            const answer = await def.run(args as z.infer<S>, ctx);
+            if (answer instanceof LoggedAnswer) {
+              return result(answer.data, answer.isError);
+            }
+            data = answer;
           } catch (err) {
             if (err instanceof ToolRefusal) {
               status = "refused";
@@ -94,7 +111,13 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): AnyTool {
             } else {
               status = "error";
               console.error(`[mcp] ${def.name} failed`, err);
-              data = { error: "failed", message: "That didn't work. Try again in a moment." };
+              data = {
+                error: "failed",
+                message:
+                  err instanceof ToolFailure
+                    ? err.message
+                    : "That didn't work. Try again in a moment.",
+              };
             }
           }
 
@@ -106,7 +129,13 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): AnyTool {
           });
           if (!recorded) {
             return result(
-              { error: "failed", message: "The site couldn't record this request, so it wasn't answered." },
+              {
+                error: "failed",
+                message:
+                  status === "error"
+                    ? (data.message as string)
+                    : "The site couldn't record this request, so it wasn't answered.",
+              },
               true,
             );
           }

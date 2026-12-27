@@ -1,11 +1,13 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmButton } from "@/components/confirm-button";
 import { FormStatus } from "@/components/form-status";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
 import {
   approveBooking,
@@ -39,6 +41,8 @@ function PendingActions({ bookingId }: { bookingId: string }) {
     approve,
     initial,
   );
+  const [note, setNote] = useState("");
+  const noteId = useId();
 
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -55,11 +59,27 @@ function PendingActions({ bookingId }: { bookingId: string }) {
           destructive
           successMessage="Request declined."
           errorTitle="Couldn't decline this request"
+          body={
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={noteId} className="text-foreground-muted">
+                Note (optional)
+              </Label>
+              <Textarea
+                id={noteId}
+                rows={3}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="They'll see this in the email"
+              />
+            </div>
+          }
           onConfirm={async () => {
+            const formData = new FormData();
+            formData.set("decline_note", note);
             const result = await declineBooking(
               bookingId,
               { status: "idle" },
-              new FormData(),
+              formData,
             );
             if (result.status === "error") throw new Error(result.message);
             router.refresh();

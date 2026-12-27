@@ -42,6 +42,7 @@ export function ConfirmButton({
   triggerAriaLabel,
   title,
   description,
+  body,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   pendingLabel = "Working…",
@@ -59,6 +60,8 @@ export function ConfirmButton({
   triggerAriaLabel?: string;
   title: string;
   description?: React.ReactNode;
+  /** Anything to fill in before confirming, such as a note. */
+  body?: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   pendingLabel?: string;
@@ -117,6 +120,7 @@ export function ConfirmButton({
             <AlertDialogDescription>{description}</AlertDialogDescription>
           )}
         </AlertDialogHeader>
+        {body}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction

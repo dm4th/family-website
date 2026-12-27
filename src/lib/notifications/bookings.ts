@@ -18,7 +18,8 @@ import { getSiteOrigin } from "@/lib/ics";
  * Every function here is BEST-EFFORT: it runs after the booking write has
  * already committed, resolves recipients, and emails them. Failures are logged
  * and swallowed — a notification problem must never roll back or surface an
- * error on the booking action itself.
+ * error on the booking action itself. Each returns true if its email went out, or
+ * there was no one to send it to, so a caller can say when one didn't.
  *
  * Recipient lookups run under the *acting user's* session (the supabase client
  * passed in), which is sufficient because `profiles` and `property_admins` are
@@ -155,19 +156,19 @@ function buildContext(
 export async function notifyBookingRequested(
   supabase: Client,
   input: BookingNotificationInput,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const [property, requester] = await Promise.all([
       loadProperty(supabase, input.propertyId),
       loadProfile(supabase, input.requestedBy),
     ]);
-    if (!property) return;
+    if (!property) return false;
     const admins = await loadPropertyAdminEmails(
       supabase,
       input.propertyId,
       input.requestedBy,
     );
-    if (admins.length === 0) return;
+    if (admins.length === 0) return true;
 
     const ctx = buildContext(
       property,
@@ -176,15 +177,17 @@ export async function notifyBookingRequested(
       input,
     );
     const email = bookingRequestedEmail(ctx);
-    await sendEmail({
+    const sent = await sendEmail({
       to: admins,
       subject: email.subject,
       html: email.html,
       text: email.text,
       replyTo: requester?.email ?? undefined,
     });
+    return sent.ok;
   } catch (err) {
     console.error("[notify] booking-requested failed:", err);
+    return false;
   }
 }
 
@@ -198,13 +201,13 @@ export async function notifyBookingRequested(
 export async function notifyBookingPendingRequester(
   supabase: Client,
   input: BookingNotificationInput,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const [property, requester] = await Promise.all([
       loadProperty(supabase, input.propertyId),
       loadProfile(supabase, input.requestedBy),
     ]);
-    if (!property || !requester?.email) return;
+    if (!property || !requester?.email) return false;
 
     const ctx = buildContext(
       property,
@@ -213,14 +216,16 @@ export async function notifyBookingPendingRequester(
       input,
     );
     const email = bookingPendingRequesterEmail(ctx);
-    await sendEmail({
+    const sent = await sendEmail({
       to: [requester.email],
       subject: email.subject,
       html: email.html,
       text: email.text,
     });
+    return sent.ok;
   } catch (err) {
     console.error("[notify] booking-pending-requester failed:", err);
+    return false;
   }
 }
 
@@ -234,19 +239,19 @@ export async function notifyBookingPendingRequester(
 export async function notifyBookingAutoApprovedAdmins(
   supabase: Client,
   input: BookingNotificationInput,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const [property, requester] = await Promise.all([
       loadProperty(supabase, input.propertyId),
       loadProfile(supabase, input.requestedBy),
     ]);
-    if (!property) return;
+    if (!property) return false;
     const admins = await loadPropertyAdminEmails(
       supabase,
       input.propertyId,
       input.requestedBy,
     );
-    if (admins.length === 0) return;
+    if (admins.length === 0) return true;
 
     const ctx = buildContext(
       property,
@@ -255,15 +260,17 @@ export async function notifyBookingAutoApprovedAdmins(
       input,
     );
     const email = bookingAutoApprovedAdminEmail(ctx);
-    await sendEmail({
+    const sent = await sendEmail({
       to: admins,
       subject: email.subject,
       html: email.html,
       text: email.text,
       replyTo: requester?.email ?? undefined,
     });
+    return sent.ok;
   } catch (err) {
     console.error("[notify] booking-auto-approved-admins failed:", err);
+    return false;
   }
 }
 
@@ -272,13 +279,13 @@ export async function notifyBookingApproved(
   supabase: Client,
   input: BookingNotificationInput,
   opts: { autoApproved: boolean },
-): Promise<void> {
+): Promise<boolean> {
   try {
     const [property, requester] = await Promise.all([
       loadProperty(supabase, input.propertyId),
       loadProfile(supabase, input.requestedBy),
     ]);
-    if (!property || !requester?.email) return;
+    if (!property || !requester?.email) return false;
 
     const ctx = buildContext(
       property,
@@ -287,28 +294,31 @@ export async function notifyBookingApproved(
       input,
     );
     const email = bookingApprovedEmail(ctx, opts);
-    await sendEmail({
+    const sent = await sendEmail({
       to: [requester.email],
       subject: email.subject,
       html: email.html,
       text: email.text,
     });
+    return sent.ok;
   } catch (err) {
     console.error("[notify] booking-approved failed:", err);
+    return false;
   }
 }
 
-/** Request declined by an admin → tell the requester. */
+/** Request declined by an admin → tell the requester, with the note if there is one. */
 export async function notifyBookingDeclined(
   supabase: Client,
   input: BookingNotificationInput,
-): Promise<void> {
+  declineNote: string | null,
+): Promise<boolean> {
   try {
     const [property, requester] = await Promise.all([
       loadProperty(supabase, input.propertyId),
       loadProfile(supabase, input.requestedBy),
     ]);
-    if (!property || !requester?.email) return;
+    if (!property || !requester?.email) return false;
 
     const ctx = buildContext(
       property,
@@ -316,15 +326,17 @@ export async function notifyBookingDeclined(
       await calendarUrl(property.slug),
       input,
     );
-    const email = bookingDeclinedEmail(ctx);
-    await sendEmail({
+    const email = bookingDeclinedEmail(ctx, declineNote);
+    const sent = await sendEmail({
       to: [requester.email],
       subject: email.subject,
       html: email.html,
       text: email.text,
     });
+    return sent.ok;
   } catch (err) {
     console.error("[notify] booking-declined failed:", err);
+    return false;
   }
 }
 
@@ -337,13 +349,13 @@ export async function notifyBookingCancelled(
   supabase: Client,
   input: BookingNotificationInput,
   cancellationNote: string | null,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const [property, requester] = await Promise.all([
       loadProperty(supabase, input.propertyId),
       loadProfile(supabase, input.requestedBy),
     ]);
-    if (!property || !requester?.email) return;
+    if (!property || !requester?.email) return false;
 
     const ctx = buildContext(
       property,
@@ -352,13 +364,15 @@ export async function notifyBookingCancelled(
       input,
     );
     const email = bookingCancelledEmail(ctx, cancellationNote);
-    await sendEmail({
+    const sent = await sendEmail({
       to: [requester.email],
       subject: email.subject,
       html: email.html,
       text: email.text,
     });
+    return sent.ok;
   } catch (err) {
     console.error("[notify] booking-cancelled failed:", err);
+    return false;
   }
 }

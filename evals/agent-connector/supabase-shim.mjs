@@ -7,6 +7,9 @@ import fs from "node:fs";
 
 const upstream = new URL(process.argv[2] ?? "http://127.0.0.1:3100");
 const { jwks } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.url)));
+// Resend's API, as far as the site uses it: keeps what would have been sent.
+let outbox = [];
+let mailDown = false;
 const claims = (req) => {
   try {
     return JSON.parse(Buffer.from((req.headers.authorization ?? "").split(".")[1], "base64url"));
@@ -35,6 +38,22 @@ http
         json(200, JSON.parse(body).paths.map((path) => ({ path, error: null, signedURL: `/object/sign/x/${path}?token=t` }))),
       );
       return;
+    }
+    if (url.pathname === "/resend/emails" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        if (mailDown) return json(500, { name: "internal_server_error", message: "down", statusCode: 500 });
+        outbox.push(JSON.parse(body));
+        json(200, { id: `mail-${outbox.length}` });
+      });
+      return;
+    }
+    if (url.pathname === "/__outbox") {
+      mailDown = url.searchParams.get("down") === "1";
+      const sent = outbox;
+      outbox = [];
+      return json(200, sent);
     }
     if (url.pathname.startsWith("/rest/v1/")) {
       const headers = { ...req.headers, host: upstream.host };

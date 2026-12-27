@@ -273,16 +273,26 @@ export default async function PropertyCalendarPage({
 
       <div className="grid gap-12 lg:grid-cols-[2fr_1fr] lg:gap-16">
         <div className="flex flex-col gap-8">
-          <BookingRequestForm
-            propertyId={property.id}
-            // Reminders ride along on the same grid so a member picking dates
-            // can see the bill that lands mid-stay. They're display-only here;
-            // booking conflict math runs off `pendingBands` and the server.
-            bands={[...bands, ...reminderBands]}
-            maxGuests={property.max_guests ?? null}
-            peakRanges={peakRanges}
-            pendingBands={pendingBands}
-          />
+          {property.status === "inactive" ? (
+            <>
+              <p className="text-sm text-foreground-muted">
+                This property is retired, so it can&apos;t be booked.
+              </p>
+              <MonthCalendar bands={[...bands, ...reminderBands]} />
+            </>
+          ) : (
+            <BookingRequestForm
+              propertyId={property.id}
+              // Reminders ride along on the same grid so a member picking dates
+              // can see the bill that lands mid-stay. They're display-only here;
+              // booking conflict math runs off `pendingBands` and the server.
+              bands={[...bands, ...reminderBands]}
+              maxGuests={property.max_guests ?? null}
+              peakRanges={peakRanges}
+              pendingBands={pendingBands}
+              inMaintenance={property.status === "maintenance"}
+            />
+          )}
         </div>
 
         <aside className="flex flex-col gap-10 lg:sticky lg:top-24 lg:self-start">
