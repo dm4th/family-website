@@ -543,6 +543,9 @@ begin
   if p_adding then
     v_old.property_id := (p_args ->> 'property_id')::uuid;
     v_old.kind := 'on_the_ground';
+    -- Adds take turns, page and agent alike, so each sees the ones before it. Held to
+    -- the end of the transaction, as in change_booking().
+    perform pg_advisory_xact_lock(hashtextextended('property_contacts:' || v_old.property_id, 0));
     if public.property_ref(v_old.property_id) is null then
       return jsonb_build_object('ok', false, 'message', 'Property not found.');
     end if;
@@ -664,6 +667,9 @@ begin
   if v_new.recurrence not in ('none', 'monthly', 'quarterly', 'annually') then
     return jsonb_build_object('ok', false, 'message', 'That repeat option isn''t one we know.');
   end if;
+  -- Adds take turns, page and agent alike, so each sees the ones before it. Held to
+  -- the end of the transaction, as in change_booking().
+  perform pg_advisory_xact_lock(hashtextextended('property_reminders:' || v_new.property_id, 0));
   if public.agent_client_id() is not null and exists (
     select 1 from public.property_reminders r
      where r.property_id = v_new.property_id and r.due_date = v_new.due_date
@@ -712,6 +718,9 @@ begin
     if public.is_guest() then
       return jsonb_build_object('ok', false, 'message', 'Not authorized.');
     end if;
+    -- One person's take turns, so each sees the ones before it. Held to
+    -- the end of the transaction, as in change_booking().
+    perform pg_advisory_xact_lock(hashtextextended('feedback:' || (select auth.uid()), 0));
     if exists (
       select 1 from public.feedback f
        where f.created_by = (select auth.uid()) and f.message = v_message

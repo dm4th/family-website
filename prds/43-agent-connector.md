@@ -384,19 +384,19 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Decisions made during build**
 - **The rules for sections are in the database, not the route**, so they hold however an agent's token is used.
-- **An identical contact, reminder, piece of feedback or added text is refused** for an agent, so a second conversation can't add it twice.
+- **An identical contact, reminder, piece of feedback or added text is refused** for an agent, so a second conversation can't add it twice, even at the same moment: adds take turns.
 - **Feedback has no history entry**, as on the site: members can read history, and only admins and the sender can read feedback.
 - Added text can be up to 20,000 characters. Saved Markdown goes through the site's one renderer, which shows raw HTML as plain text and removes unsafe links, whoever wrote it.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
-- **Edits run** (`edits.mjs`): 194 checks, all pass. Guest, member, property admin and site admin, through the tool and through the site where both exist, and saving a form that was open while the page changed.
+- **Edits run** (`edits.mjs`): 200 checks, all pass. Guest, member, property admin and site admin, through the tool and through the site where both exist, and saving a form that was open while the page changed.
 - **Open forms run** (`open-forms.mjs`): 14 checks in a real browser, all pass. The edit form, a contact and Smart Intake, each while the page changes underneath.
 - **Database suite** (`supabase/tests/prd43-s2b.sql`): 141 checks, all pass.
 - **Headings test** (`prd43-s2b-headings.mjs`): about 90,000 random documents compared with the site's Markdown parser. One differs (an empty bullet straight after indented code that follows a quote).
 - The parity run (222), bookings run (223) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
 - **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 37 changed files), and everything it raised is resolved.
 
-**Rollout:** once PR #83 is live and both its migrations are applied, apply this one, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved. A property form left open across the deploy asks for a reload when it's saved.
+**Rollout:** after both of slice 2a's migrations, apply this one, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved. A property form left open across the deploy asks for a reload when it's saved.
 
 ## Open follow-ups
 

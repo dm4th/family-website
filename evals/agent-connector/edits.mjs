@@ -239,6 +239,16 @@ for (const [tool, args, altered] of TOOLS) {
   check(r.already_done === true && equal(await left(), { ...after, mail: [] }), `${tool}: again later, nothing more`, r);
   const over = await call(1, tool, args);
   check(over.isError && /already/i.test(over.message), `${tool}: starting over with the same thing is refused`, over);
+  // Two conversations, a preview each, confirmed at the same moment. The write is slowed so they overlap.
+  clear(); await outbox();
+  const table = { submit_feedback: "feedback", add_reminder: "property_reminders" }[tool] ?? (tool.endsWith("contact") ? "property_contacts" : "properties");
+  const pair = [await call(1, tool, args), await call(1, tool, args)];
+  sql(`create function slow() returns trigger language plpgsql as 'begin perform pg_sleep(0.4); return new; end'; create trigger a_slow before insert or update on ${table} for each row execute function slow()`);
+  const both = await Promise.all(pair.map((x) => call(1, tool, { ...args, confirm_token: x.confirm_token })));
+  sql(`drop trigger a_slow on ${table}; drop function slow()`);
+  const once = await left();
+  check(both.filter((t) => t.outcome === "done").length === 1 && both.filter((t) => t.error === "refused").length === 1 && once.history.length === (tool === "submit_feedback" ? 0 : 1) && once.mail.length === (tool === "submit_feedback" ? 2 : 0),
+    `${tool}: the same thing from two previews at once is done once`, { both, history: once.history.length, mail: once.mail.length });
   clear();
   p = await call(1, tool, args);
   sql("update agent_confirmations set expires_at = now() where used_at is null");
