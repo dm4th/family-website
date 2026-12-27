@@ -98,10 +98,10 @@ psql -d s1b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s1b.sql
 holds what they share). `bookings.mjs` makes the same change twice, once through
 the site's own server action and once through the tool, and compares the rows
 and emails each leaves. It also covers previews, confirmations (used, expired,
-altered, borrowed), repeats, refusals, a lost log row, disconnected agents and
+altered, borrowed, several at once), repeats, refusals, a lost log row, disconnected agents and
 deactivated people.
 
-Expect `ALL PASSED` (211 checks). The database half (94 checks):
+Expect `ALL PASSED` (223 checks). The database half (111 checks):
 
 ```bash
 supabase/tests/scratch-db.sh s2a
