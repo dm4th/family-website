@@ -29,3 +29,4 @@ node "$root/node_modules/next/dist/bin/next" start -p 3043 >/tmp/p43-next.log 2>
 for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:3043/login && curl -s -o /dev/null http://127.0.0.1:3100/ && break; sleep 0.5; done
 node "$here/parity.mjs"
 node "$here/bookings.mjs"
+node "$here/writes.mjs"

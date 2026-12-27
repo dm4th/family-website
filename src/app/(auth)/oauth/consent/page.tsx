@@ -85,8 +85,9 @@ export default async function ConsentPage({
 
       <div className="space-y-4 text-base leading-relaxed text-foreground-muted">
         <p>
-          If you allow it, {agent} can do what you can do on the Mathieson
-          Family site, signed in as{" "}
+          If you allow it, {agent} can see what you can see on the Mathieson
+          Family site, and make only the changes its tools allow, signed in
+          as{" "}
           <span className="text-foreground">{who}</span>
           {profile?.email || data.user.email ? (
             <> ({profile?.email ?? data.user.email})</>
