@@ -381,7 +381,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - Parity (222), bookings (223) and end-to-end (22) runs pass. The eleven other suites in `supabase/tests` for a full schema give the same results with and without the migration, and slice 1a's two pass.
 - With slice 2b's migration on top, its own suite passes, and this one names 2b's two functions as the lines to add.
 
-**Rollout:** after 2a's migration, apply this one, then deploy. The live app keeps working in between: the build on `main` passed its parity run (222) on the new schema. If 2b's migration reaches prod first, rename this one to sort after it.
+**Rollout:** after 2a's two migrations, apply this one, then deploy. The live app keeps working in between: the build on `main` (with 2a in it) passed its parity (222) and bookings (223) runs on the new schema. If 2b's migration reaches prod first, rename this one to sort after it.
 
 **Open follow-ups**
 - Slice 2b adds `agent_change` to the suite's exceptions and `save_change` to its `calls`. Its own policies on four tables can go, or stay.
