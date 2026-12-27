@@ -8,8 +8,8 @@
 -- 3. Agents do all of it in two steps, on the pattern of agent_booking()
 --    (20261227000001): preview, confirmation, then the change, its history
 --    entry and its log row in one transaction.
--- 4. An agent's token (one carrying `client_id`) writes to these tables only
---    through agent_change(). Browser sessions are unaffected.
+-- An agent's token (one carrying `client_id`) can't write these tables directly:
+-- 20261227000003 closed them, so that one comes first.
 --
 -- The app that was live before this migration keeps working after it; the app
 -- that follows needs it, so apply it ahead of the deploy.
@@ -871,27 +871,3 @@ end;
 $$;
 revoke all on function public.agent_change(text, jsonb, text) from public, anon;
 grant execute on function public.agent_change(text, jsonb, text) to authenticated;
-
--- ============================================================================
--- 4. No other way in for an agent's token
---    Any column of any row. The functions above run as their owner, so these
---    don't apply to them.
--- ============================================================================
-do $$
-declare
-  t text;
-begin
-  foreach t in array array['properties', 'property_contacts', 'property_reminders', 'feedback'] loop
-    execute format('create policy "%1$s: agents add through the connector" on public.%1$I
-      as restrictive for insert to authenticated
-      with check ((select public.agent_client_id()) is null)', t);
-    execute format('create policy "%1$s: agents change through the connector" on public.%1$I
-      as restrictive for update to authenticated
-      using ((select public.agent_client_id()) is null)
-      with check ((select public.agent_client_id()) is null)', t);
-    execute format('create policy "%1$s: agents delete nothing" on public.%1$I
-      as restrictive for delete to authenticated
-      using ((select public.agent_client_id()) is null)', t);
-  end loop;
-end;
-$$;

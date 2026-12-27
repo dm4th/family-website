@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Five suites, all run locally. None touches prod, and none can send real email:
+Six suites, all run locally. None touches prod, and none can send real email:
 the site is given a dummy Resend key and a local address, where the emails are
 caught and compared.
 
@@ -110,7 +110,7 @@ psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
 
 ## 5. Property edits, reminders and feedback (slice 2b)
 
-`edits.mjs` runs last in `parity.sh`, on the same stack, and expects
+`edits.mjs` runs after bookings in `parity.sh`, on the same stack, and expects
 `ALL PASSED` (200 checks). `SUITES="edits"` runs it alone. The database half
 (141 checks), and the comparison of the database's heading finder with the
 site's Markdown parser on random documents:
@@ -130,3 +130,30 @@ replace shared helpers when they load.
 
 `scratch-db.sh` builds a database from the migrations for any suite in
 `supabase/tests` written for a full schema.
+
+## 6. Agents change things only through the connector (slice 2c)
+
+The rule for every table, bucket and function, and the test that keeps it:
+
+```bash
+supabase/tests/scratch-db.sh s2c
+psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
+```
+
+Expect 0 failed (172 checks). **Run it with every migration that adds a table,
+a view, a bucket or a function.** It exits non-zero, and names the gap, when an
+agent's token could change something outside its short list of exceptions. The
+top of the file says what to add.
+
+To show a migration leaves browser sessions alone, compare what each person's
+browser can do, row by row, on a database from before it and one from after:
+
+```bash
+psql -d before -v browser_only=1 -f supabase/tests/prd43-s2c.sql > before.txt
+psql -d after -v browser_only=1 -f supabase/tests/prd43-s2c.sql > after.txt
+diff before.txt after.txt
+```
+
+`parity.sh` ends with `writes.mjs`: the same rule through the database's own API
+and the built site, where an agent's token as a session cookie is signed out.
+Expect `ALL PASSED` (69 checks).

@@ -75,7 +75,7 @@ export default async function ConnectedAgentsPage() {
         mode="advisory"
         eyebrow="Your account"
         title="Connected Agents"
-        context="AI agents you've allowed to act as you on the family site. Each one can do what you can do. What it does through its connection is listed here."
+        context="AI agents you've allowed to act as you on the family site. Each one can see what you can see, and changes things only through its connection. What it does there is listed here."
       />
       <ConnectedAgents
         agents={agents}
