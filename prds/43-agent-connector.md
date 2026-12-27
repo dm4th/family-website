@@ -316,7 +316,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **A decline can carry a note**, from the page or an agent. It's saved in `bookings.decline_note` and shown in the email as the reason.
 - **"via <agent>"** is recorded on every history entry an agent makes, by a trigger that reads the agent from the token. Approvals and declines have a history entry too, so that's where who did it, and through what, is found.
 - **Connected Agents** has plain labels for the four tools, and for "Preview only, nothing changed" and "Already done, nothing changed".
-- **Migration** [20261227000001_agent_bookings.sql](../supabase/migrations/20261227000001_agent_bookings.sql). Not applied to prod yet.
+- **Migrations** [20261227000001_agent_bookings.sql](../supabase/migrations/20261227000001_agent_bookings.sql) (on prod) and [20261227000002_booking_closed_homes.sql](../supabase/migrations/20261227000002_booking_closed_homes.sql) (not yet): the closed-home rules on the bookings table and on approving, and requests taking turns.
 
 **The pattern for every agent write (2b follows this)**
 - **The database enforces it, not the route.** One database function per kind of write checks the confirmation, makes the change, writes the history entry and logs the call **in one transaction**. If the log row can't be written, nothing is.
@@ -343,7 +343,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - Walked in a browser against a scratch database: declining with a note at phone size, the maintenance hint, a retired home's calendar.
 - **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 32 changed files), and everything it raised is resolved.
 
-**Rollout:** apply the migration, **then** deploy. The live app keeps working in between: the build on `main` was run on the new schema, the parity run passed (222), and requesting, cancelling, approving and declining all saved. The one exception: until the deploy, a member's request at a home in maintenance is refused with a message, because that app doesn't know to send it to an admin. So deploy soon after. The new app needs the migration first, or no booking can be saved.
+**Rollout:** the first migration is already on prod (2026-12-27, per the review of PR #83). Next: **deploy, then apply `20261227000002_booking_closed_homes.sql`.** Each step was run on a scratch database. The build on `main` works on the first migration. The new app works on the first alone (parity 222, bookings run 211) and on both (222 and 223). In the other order, a member's request at a home in maintenance would be refused until the deploy, because the older app doesn't know to send it to an admin. Until the second migration is in, a request at a retired home can still be approved, and the table's own closed-home rules aren't on.
 
 **Open follow-ups**
 - No tool changes a stay's dates: cancel and ask again, as on the site.
@@ -396,7 +396,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - The parity run (222), bookings run (223) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
 - **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 37 changed files), and everything it raised is resolved.
 
-**Rollout:** apply after `20261227000001`, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved. A property form left open across the deploy asks for a reload when it's saved.
+**Rollout:** once PR #83 is live and both its migrations are applied, apply this one, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved. A property form left open across the deploy asks for a reload when it's saved.
 
 ## Open follow-ups
 
