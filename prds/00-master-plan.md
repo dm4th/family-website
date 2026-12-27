@@ -78,7 +78,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
 | 3 | **42 s2**: statements | 42 s1 | ⬜ |
 | 3 | **43 s2a**: booking tools: request, cancel, approve, decline (Claude Security scan) | 43 s1b | ✅ (PR #83) |
-| 3 | **43 s2c**: agents change things only through the connector (migration `20261227000003_agent_writes_through_connector.sql`). Ships before 43 s2b, and before more of the family connects an agent | 43 s2a | 🔨 (PR #85) |
+| 3 | **43 s2c**: agents change things only through the connector (migration `20261227000003_agent_writes_through_connector.sql`). Ships before 43 s2b, and before more of the family connects an agent | 43 s2a | ✅ (PR #85) |
 | 3 | **43 s2b**: wiki edits: `update_property_how_to`, `add_reminder`, `submit_feedback` | 43 s2a | ⬜ |
 | 4 | **42 s3**: finance intelligent import (reuses 40 s5's module) | 42 s2, 40 s5 | ⬜ |
 | 4 | **43 s3**: site-admin tools | 43 s2a, 43 s2b | ⬜ |
