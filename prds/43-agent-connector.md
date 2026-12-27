@@ -340,7 +340,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Database suite** (`supabase/tests/prd43-s2a.sql`): 111 checks, all pass.
 - The parity run (222) and the end-to-end run (22) pass, and slice 1a's two database suites. Ten older suites in `supabase/tests` print the same results with and without the migration.
 - Walked in a browser against a scratch database: declining with a note at phone size, the maintenance hint, a retired home's calendar.
-- **Claude Security scan** of this branch's changes ran on 2026-12-26 (medium effort, all 32 changed files), and everything it raised is resolved.
+- **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 32 changed files), and everything it raised is resolved.
 
 **Rollout:** apply the migration, **then** deploy. The live app keeps working in between: the build on `main` was run on the new schema, the parity run passed (222), and requesting, cancelling, approving and declining all saved. The one exception: until the deploy, a member's request at a home in maintenance is refused with a message, because that app doesn't know to send it to an admin. So deploy soon after. The new app needs the migration first, or no booking can be saved.
 
