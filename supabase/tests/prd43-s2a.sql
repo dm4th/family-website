@@ -301,6 +301,64 @@ begin
   perform pg_temp.off();
 end $$;
 
+-- ------------------------------------------ A closed home, at the table itself
+-- The message a write is refused with, or null if it's saved. Nothing is kept.
+create function pg_temp.why(p_sql text) returns text language plpgsql as $$
+begin
+  execute p_sql;
+  raise exception 'saved' using errcode = 'P0099';
+exception when sqlstate 'P0099' then return null; when others then return sqlerrm;
+end $$;
+create function pg_temp.ins(p_prop int, p_who int, p_from date, p_status text) returns text language sql as $$
+  select format('insert into public.bookings (property_id, requested_by, start_date, end_date, guest_count, status, approved_by, approved_at)
+    values (%L, %L, %L, %L, 1, %L, %L, %L)', pg_temp.id('2', p_prop), pg_temp.id('1', p_who), p_from, p_from + 2, p_status,
+    case when p_status = 'approved' then pg_temp.id('1', p_who) end, case when p_status = 'approved' then now() end) $$;
+grant execute on all functions in schema pg_temp to authenticated;
+do $$
+declare q date := (select quiet from d) + 60; w int; s text; j jsonb; bid uuid; oid uuid; admin int := 2;
+begin
+  foreach w in array array[1, admin] loop
+    perform pg_temp.be(w, 'browser');
+    perform pg_temp.t(format('table: no approved stay at a retired home (person %s)', w), pg_temp.why(pg_temp.ins(3, w, q, 'approved')) like '%retired%');
+    perform pg_temp.t(format('table: no request at a retired home (person %s)', w), pg_temp.why(pg_temp.ins(3, w, q, 'pending')) like '%retired%');
+  end loop;
+  perform pg_temp.be(1, 'browser');
+  perform pg_temp.t('table: a member can''t approve their own stay at a home in maintenance', pg_temp.why(pg_temp.ins(2, 1, q, 'approved')) like '%maintenance%');
+  perform pg_temp.t('table: they can still ask', pg_temp.why(pg_temp.ins(2, 1, q, 'pending')) is null);
+  perform pg_temp.t('table: an open home is unaffected', pg_temp.why(pg_temp.ins(1, 1, q, 'approved')) is null);
+
+  -- A request and a stay made before the home was retired.
+  bid := (public.save_booking('request', pg_temp.stay(2, q, 2)) ->> 'booking_id')::uuid;
+  oid := (public.save_booking('request', pg_temp.stay(2, q + 10, 2)) ->> 'booking_id')::uuid;
+  perform pg_temp.t('table: a request can''t be moved to a retired home',
+    pg_temp.why(format('update public.bookings set property_id = %L where id = %L', pg_temp.id('2', 3), bid)) like '%retired%');
+  perform pg_temp.be(admin, 'browser');
+  perform public.save_booking('approve', jsonb_build_object('booking_id', oid));
+  perform pg_temp.be(admin);
+  j := public.agent_booking('approve_booking', jsonb_build_object('booking_id', bid));
+  perform pg_temp.t('approving works while the home is in maintenance', j ->> 'outcome' = 'preview');
+  perform pg_temp.be(admin, 'browser');
+  update public.properties set status = 'inactive' where id = pg_temp.id('2', 2);
+  s := pg_temp.state();
+  perform pg_temp.be(admin);
+  perform pg_temp.t('agent: a confirmation from before the home was retired is refused',
+    public.agent_booking('approve_booking', jsonb_build_object('booking_id', bid), j ->> 'confirm_token') ->> 'message' like '%retired%');
+  perform pg_temp.t('agent: no preview of approving at a retired home',
+    public.agent_booking('approve_booking', jsonb_build_object('booking_id', bid)) ->> 'message' like '%retired%');
+  perform pg_temp.be(admin, 'browser');
+  perform pg_temp.t('site: approving at a retired home is refused',
+    public.save_booking('approve', jsonb_build_object('booking_id', bid)) ->> 'message' like '%retired%');
+  perform pg_temp.t('table: approving at a retired home is refused',
+    pg_temp.why(format('update public.bookings set status = ''approved'' where id = %L', bid)) like '%retired%');
+  perform pg_temp.t('and nothing changed', pg_temp.state() = s);
+  perform pg_temp.t('declining there still works', (public.save_booking('decline', jsonb_build_object('booking_id', bid)) ->> 'ok')::boolean);
+  perform pg_temp.t('an approved stay there can still be edited',
+    pg_temp.why(format('update public.bookings set guest_count = 1 where id = %L', oid)) is null);
+  perform pg_temp.be(1, 'browser');
+  perform pg_temp.t('and cancelled by the person who booked it', (public.save_booking('cancel', jsonb_build_object('booking_id', oid)) ->> 'ok')::boolean);
+  perform pg_temp.off();
+end $$;
+
 select case when ok then 'ok   ' else 'FAIL ' end || label from results order by n;
 select count(*) || ' checks, ' || count(*) filter (where not ok) || ' failed' from results;
 rollback;

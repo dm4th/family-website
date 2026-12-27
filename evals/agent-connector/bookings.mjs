@@ -128,6 +128,12 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     }
   }
 }
+// A request made before the home was retired: it can be declined, not approved.
+for (const [what, siteAction, tool, fields, extra] of DECIDE) {
+  const may = tool === "decline_booking";
+  await bothWays(`site admin may${may ? "" : "n't"} ${what} at a retired home`, 2, { property: 3, from: QUIET[0], to: QUIET[1], by: 1, status: "pending" },
+    () => viaSite(2, "p43-three", siteAction, SEED, fields), () => viaTool(2, tool, { booking_id: SEED, ...extra }), may ? "yes" : null);
+}
 // Someone else's stay. The site lets an admin cancel it with a reason; no tool does.
 for (const [who, n] of Object.entries({ "property admin": 9, "site admin": 2, member: 1 })) {
   clear(); seed({ property: 1, from: QUIET[0], to: QUIET[1], by: n === 2 ? 1 : 2, status: "approved" });
@@ -156,6 +162,20 @@ check(rowsNow() === 1 && mail.length === 2 && two.filter((r) => r.already_done =
   "three confirmed calls at once: one stay, one set of emails, one answer", { rows: rowsNow(), mail: mail.length, two });
 const late = await call(1, "request_booking", { ...base, confirm_token: p.confirm_token });
 check(late.already_done === true && rowsNow() === 1 && (await outbox()).length === 0, "a retry later: already done, nothing more", late);
+
+// Four conversations, each with its own confirmation for the same dates, at the
+// same moment. These dates wait for an admin, so only turn-taking stops a second.
+// Saving is slowed down so that the calls really do overlap.
+clear(); await outbox();
+const peak = { ...base, start_date: PEAK[0], end_date: PEAK[1] };
+const previews = await Promise.all([0, 1, 2, 3].map(() => call(1, "request_booking", peak)));
+sql(`create function slow() returns trigger language plpgsql as 'begin perform pg_sleep(1); return new; end'; create trigger slow before insert on bookings for each row execute function slow()`);
+const answers = await Promise.all(previews.map((v) => call(1, "request_booking", { ...peak, confirm_token: v.confirm_token })));
+sql("drop trigger slow on bookings; drop function slow()");
+mail = await outbox();
+check(new Set(previews.map((v) => v.confirm_token)).size === 4 && rowsNow() === 1 && mail.length === 2
+  && answers.filter((v) => v.outcome === "done").length === 1 && answers.filter((v) => v.isError && /exactly these dates/.test(v.message)).length === 3,
+  "four separate confirmations for the same dates at once: one request, the rest refused", { rows: rowsNow(), mail: mail.length, answers });
 
 // The site stopped between the change and its emails; the agent asks again.
 clear(); await outbox();
