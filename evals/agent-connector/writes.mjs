@@ -40,6 +40,7 @@ const CALLS = {
   my_calendar_token: {},
   reset_my_calendar_token: {},
   save_booking: { p_action: "cancel", p_args: { booking_id: id(3, 1) } },
+  save_change: { p_tool: "submit_feedback", p_args: { message: "Hello", category: "idea" } },
   place_self_in_tree: { p_claim_person_id: null, p_display_name: "New", p_family_branch: null, p_parent_ids: null, p_parent_names: null, p_spouse_id: null, p_spouse_name: null },
 };
 

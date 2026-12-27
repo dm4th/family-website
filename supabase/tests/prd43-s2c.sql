@@ -37,7 +37,8 @@ create temp table exceptions (kind text, name text, cmd text, reason text) on co
 insert into exceptions values
   ('table', 'public.agent_tool_calls', 'insert', 'its own activity log: one row per call, for itself only'),
   ('function', 'agent_booking', null, 'the connector: booking changes, with a preview and a confirmation'),
-  ('function', 'agent_claim_emails', null, 'the connector: marks a confirmed change''s emails as taken on, once');
+  ('function', 'agent_claim_emails', null, 'the connector: marks a confirmed change''s emails as taken on, once'),
+  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders and feedback, with a preview and a confirmation');
 
 -- Every other function a signed-in person may call that isn't read-only, with a
 -- call an agent's token has to be refused. `reads` marks the ones that change
@@ -51,6 +52,7 @@ insert into calls values
   ('my_calendar_token', 'public.my_calendar_token()'),
   ('reset_my_calendar_token', 'public.reset_my_calendar_token()'),
   ('save_booking', format('public.save_booking(''request'', jsonb_build_object(''property_id'', %L::text, ''start_date'', current_date + 60, ''end_date'', current_date + 61))', pg_temp.id('2', 1))),
+  ('save_change', 'public.save_change(''submit_feedback'', jsonb_build_object(''message'', ''Hello'', ''category'', ''idea''))'),
   ('place_self_in_tree', 'public.place_self_in_tree(null, ''New Person'', null, null, null, null, null)'),
   ('register_personal_finance_device', 'public.register_personal_finance_device(repeat(''n'', 50))'),
   ('claim_personal_finance_device_notice', 'public.claim_personal_finance_device_notice(repeat(''d'', 50))'),

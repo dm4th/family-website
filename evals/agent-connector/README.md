@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Five suites, all run locally. None touches prod, and none can send real email:
+Six suites, all run locally. None touches prod, and none can send real email:
 the site is given a dummy Resend key and a local address, where the emails are
 caught and compared.
 
@@ -57,7 +57,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the fourteen member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -108,10 +108,30 @@ supabase/tests/scratch-db.sh s2a
 psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
 ```
 
+## 5. Property edits, reminders and feedback (slice 2b)
+
+`edits.mjs` runs after bookings in `parity.sh`, on the same stack, and expects
+`ALL PASSED` (200 checks). `SUITES="edits"` runs it alone. The database half
+(141 checks), and the comparison of the database's heading finder with the
+site's Markdown parser on random documents:
+
+```bash
+supabase/tests/scratch-db.sh s2b
+psql -d s2b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2b.sql
+node supabase/tests/prd43-s2b-headings.mjs s2b
+```
+
+`SUITES="open-forms"` drives the site's own forms in a browser while the same
+property changes underneath (14 checks). It needs Playwright, installed globally
+or in the project. The document reader is a stand-in with a fixed answer.
+
+Each `supabase/tests` suite needs its own fresh database: the harness files
+replace shared helpers when they load.
+
 `scratch-db.sh` builds a database from the migrations for any suite in
 `supabase/tests` written for a full schema.
 
-## 5. Agents change things only through the connector (slice 2c)
+## 6. Agents change things only through the connector (slice 2c)
 
 The rule for every table, bucket and function, and the test that keeps it:
 
@@ -120,7 +140,7 @@ supabase/tests/scratch-db.sh s2c
 psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
 ```
 
-Expect 0 failed (166 checks). **Run it with every migration that adds a table,
+Expect 0 failed (172 checks). **Run it with every migration that adds a table,
 a view, a bucket or a function.** It exits non-zero, and names the gap, when an
 agent's token could change something outside its short list of exceptions. The
 top of the file says what to add.
@@ -136,4 +156,4 @@ diff before.txt after.txt
 
 `parity.sh` ends with `writes.mjs`: the same rule through the database's own API
 and the built site, where an agent's token as a session cookie is signed out.
-Expect `ALL PASSED` (65 checks).
+Expect `ALL PASSED` (69 checks).

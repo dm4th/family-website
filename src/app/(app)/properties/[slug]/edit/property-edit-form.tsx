@@ -7,46 +7,72 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FormStatus } from "@/components/form-status";
+import { OpenedWith, keepTyped, useOpened } from "@/components/opened-with";
 import {
   updateProperty,
   type PropertyFormState,
+  type PropertyValues,
 } from "../actions";
 
 const initial: PropertyFormState = { status: "idle" };
 
-type PeakRange = { start: string; end: string };
-
-export type PropertyEditValues = {
-  id: string;
-  name: string;
-  location: string | null;
-  address: string | null;
-  description: string | null;
-  how_to: string | null;
-  guidelines: string | null;
-  amenities: string[];
-  wifi_network: string | null;
-  wifi_password: string | null;
-  status: string;
-  max_guests: number | null;
-  peak_period_ranges: PeakRange[];
-};
+type PeakRange = PropertyValues["peak_period_ranges"][number];
 
 export function PropertyEditForm({
   property,
   canChangeStatus,
 }: {
-  property: PropertyEditValues;
+  property: { id: string; values: PropertyValues };
   canChangeStatus: boolean;
 }) {
   const action = updateProperty.bind(null, property.id);
   const [state, formAction, isPending] = useActionState(action, initial);
+  const opened = useOpened(
+    property.values,
+    state.status === "saved" ? state.values : null,
+  );
+
+  return (
+    <form {...keepTyped(formAction)} className="flex flex-col gap-6">
+      {/* Held while saving: the fields start afresh from what was saved. */}
+      <fieldset disabled={isPending} className="contents">
+        <PropertyFields
+          key={opened.version}
+          property={opened.values}
+          canChangeStatus={canChangeStatus}
+        />
+      </fieldset>
+
+      <div className="mt-2 flex items-center justify-end gap-3 border-t border-border pt-5">
+        <FormStatus tone={state.status === "error" ? "error" : "success"}>
+          {state.status === "error"
+            ? state.message
+            : state.status === "saved"
+              ? "Saved."
+              : null}
+        </FormStatus>
+        <Button type="submit" disabled={isPending}>
+          {isPending ? "Saving…" : "Save Changes"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function PropertyFields({
+  property,
+  canChangeStatus,
+}: {
+  property: PropertyValues;
+  canChangeStatus: boolean;
+}) {
   const [peakRanges, setPeakRanges] = useState<PeakRange[]>(
     property.peak_period_ranges ?? [],
   );
 
   return (
-    <form action={formAction} className="flex flex-col gap-6">
+    <>
+      <OpenedWith values={property} />
       <Field label="Name" htmlFor="name">
         <Input
           id="name"
@@ -210,20 +236,7 @@ export function PropertyEditForm({
           <PeakRangeEditor ranges={peakRanges} onChange={setPeakRanges} />
         </Field>
       )}
-
-      <div className="mt-2 flex items-center justify-end gap-3 border-t border-border pt-5">
-        <FormStatus tone={state.status === "error" ? "error" : "success"}>
-          {state.status === "error"
-            ? state.message
-            : state.status === "saved"
-              ? "Saved."
-              : null}
-        </FormStatus>
-        <Button type="submit" disabled={isPending}>
-          {isPending ? "Saving…" : "Save Changes"}
-        </Button>
-      </div>
-    </form>
+    </>
   );
 }
 

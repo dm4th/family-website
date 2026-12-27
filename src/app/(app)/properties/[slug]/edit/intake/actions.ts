@@ -35,8 +35,8 @@ import {
 const SOURCE_URL_TTL_SECONDS = 60 * 30;
 
 /**
- * The property columns the intake forms carry through a partial `updateProperty`
- * submit. Mirrors `IntakeProperty` in `property-carry-fields.tsx`.
+ * The property columns the intake forms read. Mirrors `IntakeProperty` in
+ * `property-carry-fields.tsx`.
  */
 const CARRY_COLUMNS =
   "id, slug, name, location, address, description, how_to, guidelines, amenities, wifi_network, wifi_password, status, max_guests";
@@ -60,12 +60,9 @@ export type IntakePropertySnapshot = {
 /**
  * Re-read the property after a save. Read-only; writes nothing.
  *
- * This exists because `updateProperty` is a whole-form action and a review
- * session can hold more than one form pointed at it — a note that fills both
- * guidelines and how-to renders two. Each form carries the fields it isn't
- * editing as hidden inputs, so without this the second save would carry the
- * values from page load and quietly revert the first save, with a "Saved"
- * confirmation on screen for both.
+ * A review session can hold more than one form for the same property, and read
+ * more than one document. Each form saves only its own field, and compares with
+ * what it opened with, so the next one needs to open with what's stored now.
  *
  * Refetching rather than having each form report what it wrote is the safer
  * shape: a form added later can't reintroduce the bug by forgetting to

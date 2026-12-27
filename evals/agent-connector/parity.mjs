@@ -43,6 +43,8 @@ const window = sql(`select (date_trunc('month', current_date) - interval '6 mont
 const whole = { from: window[0], to: window[1] };
 
 const BOOKING_TOOLS = ["request_booking", "cancel_my_booking", "approve_booking", "decline_booking"];
+const EDIT_TOOLS = ["add_property_how_to", "update_property_how_to", "add_property_contact", "update_property_contact", "add_reminder", "submit_feedback"];
+const WRITE_TOOLS = [...BOOKING_TOOLS, ...EDIT_TOOLS];
 const FAMILY_TOOLS = ["list_pending_requests", "search_directory", "get_person", "search_family_history"];
 const EVERYONE_TOOLS = ["whoami", "list_properties", "get_property", "search_how_to", "get_calendar", "get_availability"];
 
@@ -67,8 +69,8 @@ const PEOPLE = { guest: 3, member: 1, "property admin": 9, "site admin": 2 };
 for (const [who, n] of Object.entries(PEOPLE)) {
   const guest = who === "guest";
   const tools = (await rpc(agentToken(n), "tools/list")).result.tools;
-  same(`${who}: tool list`, tools.map((t) => t.name), guest ? EVERYONE_TOOLS : [...EVERYONE_TOOLS, ...FAMILY_TOOLS, ...BOOKING_TOOLS]);
-  check(tools.every((t) => t.annotations?.readOnlyHint === !BOOKING_TOOLS.includes(t.name) && Boolean(t.annotations?.destructiveHint) === BOOKING_TOOLS.includes(t.name) && t.annotations?.openWorldHint === false), `${who}: every tool says whether it changes anything`);
+  same(`${who}: tool list`, tools.map((t) => t.name), guest ? EVERYONE_TOOLS : [...EVERYONE_TOOLS, ...FAMILY_TOOLS, ...WRITE_TOOLS]);
+  check(tools.every((t) => t.annotations?.readOnlyHint === !WRITE_TOOLS.includes(t.name) && Boolean(t.annotations?.destructiveHint) === WRITE_TOOLS.includes(t.name) && t.annotations?.openWorldHint === false), `${who}: every tool says whether it changes anything`);
 
   // ---- Properties
   const list = (await call(n, "list_properties")).properties;

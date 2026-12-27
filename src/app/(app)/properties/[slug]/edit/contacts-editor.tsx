@@ -8,25 +8,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmButton } from "@/components/confirm-button";
 import { FormStatus } from "@/components/form-status";
+import { OpenedWith, keepTyped, useOpened } from "@/components/opened-with";
 import type { PropertyContactKind } from "@/lib/db/schema";
 import {
   addPropertyContact,
   deletePropertyContact,
   updatePropertyContact,
   type ContactFormState,
+  type ContactValues,
 } from "../contacts/actions";
 
 const initial: ContactFormState = { status: "idle" };
 
-export type ContactRow = {
-  id: string;
-  label: string;
-  kind: PropertyContactKind;
-  name: string | null;
-  phone: string | null;
-  email: string | null;
-  notes: string | null;
-};
+export type ContactRow = { id: string } & ContactValues;
 
 /**
  * Wording for the three homes a contact can have (PRD 36). Phrased as places
@@ -118,13 +112,20 @@ function ContactRowForm({
   );
   const [state, formAction, isPending] = useActionState(updateAction, initial);
   const router = useRouter();
+  const { id, ...values } = contact;
+  const opened = useOpened(
+    values,
+    state.status === "saved" ? state.values : null,
+  );
 
   return (
-    <form action={formAction} className="flex flex-col gap-3">
+    <form {...keepTyped(formAction)} className="flex flex-col gap-3">
+      <OpenedWith values={opened.values} />
       <ContactFieldsGrid
-        defaultValues={contact}
+        key={opened.version}
+        defaultValues={opened.values}
         disabled={isPending}
-        idPrefix={contact.id}
+        idPrefix={id}
       />
       <div className="flex items-center justify-between gap-3">
         <ConfirmButton
@@ -168,7 +169,7 @@ function ContactFieldsGrid({
   disabled,
   idPrefix,
 }: {
-  defaultValues?: Partial<ContactRow>;
+  defaultValues?: ContactValues;
   disabled?: boolean;
   idPrefix?: string;
 }) {

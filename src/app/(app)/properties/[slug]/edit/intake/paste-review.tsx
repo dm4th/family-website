@@ -26,10 +26,10 @@ import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormStatus } from "@/components/form-status";
+import { OpenedWith, keepTyped } from "@/components/opened-with";
 import { ReviewField, ReviewSection } from "@/components/intake/review-shell";
 import { NarrativeForm } from "@/components/intake/narrative-form";
 import {
-  PropertyCarryFields,
   useNotifyOnSave,
   type IntakeProperty,
 } from "@/components/intake/property-carry-fields";
@@ -55,7 +55,6 @@ const KIND_OPTIONS: { value: PropertyContactKind; label: string }[] = [
 export function PasteReview({
   property,
   extraction,
-  canManage,
   onStartOver,
   onPropertySaved,
   onItemSaved,
@@ -63,7 +62,6 @@ export function PasteReview({
 }: {
   property: IntakeProperty;
   extraction: PasteExtraction;
-  canManage: boolean;
   onStartOver: () => void;
   onPropertySaved: () => void;
   onItemSaved?: (count?: number) => void;
@@ -115,7 +113,6 @@ export function PasteReview({
       {wifi && (
         <WifiForm
           property={property}
-          canManage={canManage}
           wifi={wifi}
           onSaved={() => {
             onPropertySaved();
@@ -135,7 +132,6 @@ export function PasteReview({
 
       <NarrativeForm
         property={property}
-        canManage={canManage}
         field="how_to"
         sectionLabel="How things work"
         fieldLabel="How to"
@@ -151,7 +147,6 @@ export function PasteReview({
 
       <NarrativeForm
         property={property}
-        canManage={canManage}
         field="guidelines"
         sectionLabel="House guidelines"
         fieldLabel="Guidelines"
@@ -235,13 +230,11 @@ function CredentialAdvisory({
  */
 function WifiForm({
   property,
-  canManage,
   wifi,
   onSaved,
   busy,
 }: {
   property: IntakeProperty;
-  canManage: boolean;
   wifi: SuggestedWifi;
   onSaved: () => void;
   busy: boolean;
@@ -250,6 +243,12 @@ function WifiForm({
   const [state, formAction, isPending] = useActionState(action, propertyInitial);
   const [dismissed, setDismissed] = useState(false);
   useNotifyOnSave(state.status === "saved", onSaved);
+
+  // Fixed when the form opens, like the boxes.
+  const [opened] = useState({
+    wifi_network: property.wifi_network,
+    wifi_password: property.wifi_password,
+  });
 
   if (dismissed) return null;
 
@@ -264,7 +263,7 @@ function WifiForm({
     );
   }
 
-  const replacing = Boolean(property.wifi_network);
+  const replacing = Boolean(opened.wifi_network);
 
   return (
     <ReviewSection label="Wi-Fi">
@@ -274,16 +273,12 @@ function WifiForm({
       </p>
       {replacing ? (
         <p className="text-sm text-foreground-subtle">
-          There&rsquo;s already a network saved ({property.wifi_network}). Saving
+          There&rsquo;s already a network saved ({opened.wifi_network}). Saving
           this replaces it.
         </p>
       ) : null}
-      <form action={formAction} className="flex flex-col gap-4">
-        <PropertyCarryFields
-          property={property}
-          canManage={canManage}
-          omit={["wifi_network", "wifi_password"]}
-        />
+      <form {...keepTyped(formAction)} className="flex flex-col gap-4">
+        <OpenedWith values={opened} />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <ReviewField
             label="Network"
