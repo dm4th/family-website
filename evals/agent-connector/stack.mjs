@@ -42,9 +42,8 @@ export async function rpc(token, method, params = {}) {
   return { status: res.status, result: json?.result, text };
 }
 
-/** This person's browser cookie. */
-export function cookie(n) {
-  const token = browserToken(n);
+/** This person's browser cookie, or one made from another token. */
+export function cookie(n, token = browserToken(n)) {
   const session = { access_token: token, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: now + 3600, user: { id: id(1, n) } };
   const value = `base64-${b64(session)}`;
   const size = 3180;

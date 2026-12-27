@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { getSupabasePublicKey, getSupabaseUrl } from "./env";
+import { personCookies } from "./person-cookies";
 
 export async function createClient() {
   const cookieStore = await cookies();
@@ -11,7 +12,7 @@ export async function createClient() {
     {
       cookies: {
         getAll() {
-          return cookieStore.getAll();
+          return personCookies(cookieStore.getAll());
         },
         setAll(cookiesToSet) {
           try {

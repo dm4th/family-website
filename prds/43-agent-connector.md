@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. Slices 2b to 5 are still to build; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. **Slice 2c built 2026-12-27 (PR #85)**: agents change things only through the connector. Slices 2b and 3 to 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -16,11 +16,13 @@ Family members are starting to use **personal AI agents**: Dad uses **Muse** (Me
 
 ## Principles (decided by Dan, 2026-11-28)
 
-1. **Agents have exactly the user's permissions, no more and no less.** Every tool call runs as the signed-in user, through that user's own Supabase JWT, under the same RLS that governs their browser session. An admin's agent can do admin things, a guest's agent can do guest things, and a trust-document grantee's agent can open that document. There's **no service-role key** (as ever).
+1. **Agents can read what their person can, and change things only through the connector's tools, which follow that person's permissions** (Dan, 2026-12-27; the database enforces it from slice 2c). Every tool call runs as the signed-in user, through that user's own Supabase JWT, under the same RLS that governs their browser session. An admin's agent can do admin things, a guest's agent can do guest things, and a trust-document grantee's agent can open that document. There's **no service-role key** (as ever).
 2. **One connector, one sign-in.** It's a single "Mathieson Family" connector covering properties, calendar, family history and, later, finances. The reasoning is under "Monolith vs. separate connectors".
 3. **No personal access tokens.** Agents connect only through the OAuth flow. Muse goes through the browser OAuth flow (manual setup by Dad is acceptable) and, in time, Meta's developer-connector program, which Dan will apply to.
 
-**Because parity means an agent can do anything its user can, these become the safety net:**
+**Role changes, deactivation and sign-in resets stay on the site.** No tool does them.
+
+**Because a tool can do what its person can, these become the safety net:**
 - **Every call is audited** with the agent's `client_id`.
 - **Writes are labelled** so clients prompt before them.
 - **Every write is two-step**: a preview, then the same call with a one-time confirmation (widened from destructive acts only; Dan, 2026-12-26).
@@ -55,7 +57,7 @@ This connector serves that material through read tools. The site hosts **no Q&A 
   - Protected-resource metadata at `/.well-known/oauth-protected-resource`.
 - **Authorization server = Supabase Auth's OAuth 2.1 server** (beta, no extra cost):
   - Access tokens are ordinary Supabase user JWTs, so **existing RLS applies unchanged**, which delivers the parity principle with no extra code. Each token carries `client_id` for the audit log.
-  - We host the **consent page** (`/oauth/consent`, Advisory styling, older-user bar): "Muse wants to act as you on the Mathieson Family site. It will be able to do what you can do." Plus an unticked **"Also let Muse see my finances"** box (requires the second factor; see Finance tooling scope).
+  - We host the **consent page** (`/oauth/consent`, Advisory styling, older-user bar): "Muse wants to act as you on the Mathieson Family site. It can see what you can see, and make only the changes its tools allow." Plus an unticked **"Also let Muse see my finances"** box (requires the second factor; see Finance tooling scope).
   - Dynamic client registration (Supabase has no Client ID Metadata Documents yet).
   - A Custom Access Token Hook sets `aud` for connector clients, and the server requires it, so tokens minted for other apps can't be replayed here.
 - **Tools reuse the site's own logic.** Each tool builds a Supabase client from the caller's bearer JWT and calls the same queries and authorization helpers the pages use (`canManageProperty()`, `requireAdmin()`, …). Shared logic is factored out of `actions.ts` where needed, never reimplemented.
@@ -125,6 +127,7 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
    - `get_property` includes video summaries once 41 slice 2 exists. Until then it returns titles and links.
 3. **Slice 2: writes and booking approval**, split in two (2026-12-26). **Claude Security plugin scan before each ships.**
    - **Slice 2a: bookings.** `request_booking`, `cancel_my_booking`, `approve_booking`, `decline_booking`.
+   - **Slice 2c: agents change things only through the connector.** Ships before 2b.
    - **Slice 2b: wiki edits.** `update_property_how_to`, `add_reminder`, `submit_feedback`.
 4. **Slice 3: site-admin tools**, after 2a and 2b.
 5. **Slice 4: finances**, after 42 slices 1–3 and 44. Adds the consent opt-in box (strong session) and `agent_finance_access`.
@@ -134,7 +137,7 @@ Candidate tools, read-mostly. Each acts on the caller's own vault, or a vault se
 
 | Decision | Status |
 |---|---|
-| Agent permissions = user permissions | ✅ Dan, 2026-11-28 |
+| Agent permissions = user permissions | ✅ Dan, 2026-11-28; since 2026-12-27, changes only through the connector's tools (principle 1) |
 | One connector | ✅ Dan, 2026-11-28 (pending any objection to the reasoning above) |
 | No personal access tokens; Muse via OAuth, then the Meta program | ✅ Dan, 2026-11-28 |
 | Guests can connect, with the scoped property and calendar reads above | ✅ Dan, 2026-11-28 |
@@ -319,7 +322,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **The pattern for every agent write (2b follows this)**
 - **The database enforces it, not the route.** One database function per kind of write checks the confirmation, makes the change, writes the history entry and logs the call **in one transaction**. If the log row can't be written, nothing is.
-- **An agent's token can't write the table directly.** Restrictive policies on `bookings` and `revisions` send agent writes through that function. 2b adds the same to each table it writes, and its tool names to `is_agent_write_tool()`.
+- **An agent's token can't write the table directly.** Restrictive policies on `bookings` and `revisions` send agent writes through that function. Slice 2c does the same for every other table, so 2b adds its tool names to `is_agent_write_tool()` and its functions to the list in `supabase/tests/prd43-s2c.sql`.
 - **A confirmation** is random and stored only as a hash. It's bound to the person, the agent, the tool, the exact arguments and the state the preview described. It lasts ten minutes and works once. If anything it described has changed, the agent has to preview again.
 - **A repeat of a confirmed call is safe**: it returns the first result as `repeat` and changes nothing.
 - **What the database can't guarantee:** that the person was asked (an agent can make both calls), or that the emails were sent (below).
@@ -347,6 +350,43 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **Open follow-ups**
 - No tool changes a stay's dates: cancel and ask again, as on the site.
 - Nothing on the site shows "via <agent>" beside a booking's history yet, because no page shows that history.
+
+### Slice 2c (PR #85, built 2026-12-27): agents change things only through the connector
+
+**The rule:** an agent's token (one carrying `client_id`) reads what its person can, and changes things on the site only through the connector's own functions. Browser sessions are unaffected.
+
+**What shipped**
+- **Migration** [20261227000003_agent_writes_through_connector.sql](../supabase/migrations/20261227000003_agent_writes_through_connector.sql). Not applied to prod yet.
+  - Restrictive insert, update and delete policies on the 23 tables that take a person's changes and didn't have the rule yet, following slice 2a's pattern.
+  - The same on files, in every bucket.
+  - `revoke_user_sessions()` and `redeem_recovery_code()` answer a person's own sign-in only.
+- **Already covered**, so left as they are: the trust vault (no agent tokens), My Finances, recovery codes and the admin sign-in reset (strong session only), calendar links and `save_booking()` (their own check).
+- **What an agent may still write:** its own activity log (`agent_tool_calls`), and changes through `agent_booking()` and `agent_claim_emails()`.
+- **The site's pages are for people.** An agent's token in a session cookie counts as signed out ([src/lib/supabase/person-cookies.ts](../src/lib/supabase/person-cookies.ts)), in `proxy.ts` and in every server-side client. `/api/mcp` reads the Authorization header, so it isn't affected.
+- **The consent page and Connected Agents** say what an agent can now do.
+
+**The test that keeps the rule: `supabase/tests/prd43-s2c.sql`.** It reads the database itself, not a list, and fails when a table, view, bucket or function that a signed-in person can change something through is neither closed to agents nor one of three listed exceptions. Then it tries every one, as a guest, a member, a property admin and a site admin. **Run it with any migration that adds a table, a view, a bucket or a function.** A new agent write adds its function to the list, with the reason.
+
+**Decisions made during build**
+- **Its own policy names** ("agent tokens add / change / delete nothing"), so slice 2b's migration applies after this one, or before it, without a clash. Where both cover a table, they say the same thing.
+- **Files are covered in the database**, where Supabase Storage checks each upload, replacement, move and delete.
+- **Account changes** (email, password, second factor, passkeys) are Supabase Auth's own endpoints, not our database. Auth's published source refuses an OAuth client's token on all of them (see slice 1a).
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint` and `next build` pass.
+- **Database suite:** 166 checks, all pass. 376 attempts per person on tables and files, plus each function.
+- **Browser sessions:** 1,568 attempts by the four people's browsers give identical results before and after the migration.
+- **The guard was tested** by adding a table, a table without row security, a view, functions of three kinds and a second version of an existing one, and by dropping or weakening a policy. It failed each time and named the gap.
+- **Through the API and the site** (`writes.mjs`): 65 checks, all pass.
+- Parity (222), bookings (223) and end-to-end (22) runs pass. The eleven other suites in `supabase/tests` for a full schema give the same results with and without the migration, and slice 1a's two pass.
+- With slice 2b's migration on top, its own suite passes, and this one names 2b's two functions as the lines to add.
+- **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 13 changed files): no findings.
+
+**Rollout:** after 2a's two migrations, apply this one, then deploy. The live app keeps working in between: the build on `main` (with 2a in it) passed its parity (222) and bookings (223) runs on the new schema. If 2b's migration reaches prod first, rename this one to sort after it.
+
+**Open follow-ups**
+- Slice 2b adds `agent_change` to the suite's exceptions and `save_change` to its `calls`. Its own policies on four tables can go, or stay.
+- Not tried against a real Supabase Storage or Auth: the local checks cover the policies those services apply.
 
 ## Open follow-ups
 
