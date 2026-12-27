@@ -378,7 +378,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Browser sessions:** 1,568 attempts by the four people's browsers give identical results before and after the migration.
 - **The guard was tested** by adding a table, a table without row security, a view, functions of three kinds and a second version of an existing one, and by dropping or weakening a policy. It failed each time and named the gap.
 - **Through the API and the site** (`writes.mjs`): 65 checks, all pass.
-- Parity (222), bookings (@@BOOK@@) and end-to-end (22) runs pass. The eleven other suites in `supabase/tests` for a full schema give the same results with and without the migration, and slice 1a's two pass.
+- Parity (222), bookings (223) and end-to-end (22) runs pass. The eleven other suites in `supabase/tests` for a full schema give the same results with and without the migration, and slice 1a's two pass.
 - With slice 2b's migration on top, its own suite passes, and this one names 2b's two functions as the lines to add.
 
 **Rollout:** after 2a's migration, apply this one, then deploy. The live app keeps working in between: the build on `main` passed its parity run (222) on the new schema. If 2b's migration reaches prod first, rename this one to sort after it.
