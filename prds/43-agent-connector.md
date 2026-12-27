@@ -356,7 +356,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **The rule:** an agent's token (one carrying `client_id`) reads what its person can, and changes things on the site only through the connector's own functions. Browser sessions are unaffected.
 
 **What shipped**
-- **Migration** [20261227000002_agent_writes_through_connector.sql](../supabase/migrations/20261227000002_agent_writes_through_connector.sql). Not applied to prod yet.
+- **Migration** [20261227000003_agent_writes_through_connector.sql](../supabase/migrations/20261227000003_agent_writes_through_connector.sql). Not applied to prod yet.
   - Restrictive insert, update and delete policies on the 23 tables that take a person's changes and didn't have the rule yet, following slice 2a's pattern.
   - The same on files, in every bucket.
   - `revoke_user_sessions()` and `redeem_recovery_code()` answer a person's own sign-in only.

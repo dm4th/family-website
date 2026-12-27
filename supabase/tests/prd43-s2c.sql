@@ -10,7 +10,7 @@
 -- closed to it, or isn't on the list of exceptions below.
 --
 -- IF YOUR NEW TABLE OR FUNCTION FAILS HERE: a table needs the three "agent
--- tokens" policies of 20261227000002, and a row in "One row in every table"
+-- tokens" policies of 20261227000003, and a row in "One row in every table"
 -- below. A function that changes something needs a check on agent_client_id()
 -- and a line in `calls`. Add to `exceptions` only what an agent is meant to
 -- write, with the reason.
