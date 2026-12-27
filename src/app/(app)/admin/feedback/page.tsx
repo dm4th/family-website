@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { BriefingPanel, PageIntro } from "@/components/shell";
+import { fetchFeedback } from "@/lib/admin-data";
 import type { FeedbackCategory, FeedbackStatus } from "@/lib/db/schema";
 import { FeedbackList, type FeedbackRow } from "./feedback-list";
 
@@ -21,13 +22,7 @@ export default async function AdminFeedbackPage() {
     notFound();
   }
 
-  const { data: rows } = await supabase
-    .from("feedback")
-    .select(
-      `id, category, message, page_url, status, created_at,
-       profiles:created_by ( full_name, email )`,
-    )
-    .order("created_at", { ascending: false });
+  const { data: rows } = await fetchFeedback(supabase);
 
   const items: FeedbackRow[] = (rows ?? []).map((r) => {
     const prof = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
