@@ -10,9 +10,8 @@
 --    history only through these functions. Browser sessions are unaffected.
 -- 4. History entries say which agent made the change. The database fills that
 --    in from the token.
--- 5. A retired home can't be requested or approved, and a request at a home in
---    maintenance waits for an admin. The bookings table holds to both, whatever
---    writes to it. A declined request can carry a note.
+-- 5. A retired home can't be requested, and a request at a home in maintenance
+--    waits for an admin. A declined request can carry a note.
 --
 -- What this does and doesn't promise: an agent can make both calls itself. The
 -- preview gives its person a chance to be asked. It doesn't prove they were.
@@ -20,11 +19,10 @@
 -- Sections 2 to 4 are general. A later slice that lets agents change something
 -- else adds its tool names to is_agent_write_tool(), writes its own function on
 -- the pattern of agent_booking(), and closes the direct route to its tables the
--- way section 6 does for bookings.
+-- way section 5 does for bookings.
 --
--- The app that was live before this migration keeps working after it, except
--- that it can't save a request at a home in maintenance, or any at a retired
--- one. The app that follows needs it, so apply it just ahead of the deploy.
+-- The app that was live before this migration keeps working after it; the app
+-- that follows needs it, so apply it ahead of the deploy.
 -- Verification: supabase/tests/prd43-s2a.sql
 
 set search_path = public, extensions;
@@ -281,10 +279,6 @@ begin
     v_booking.end_date := (p_args ->> 'end_date')::date;
     v_booking.guest_count := coalesce((p_args ->> 'guest_count')::integer, 1);
     v_booking.notes := nullif(btrim(p_args ->> 'notes'), '');
-    -- Requests for one property take turns, so each sees the ones before it.
-    -- Held to the end of the transaction; taken for a preview too, so what a
-    -- confirmed call checks is still true when it writes.
-    perform pg_advisory_xact_lock(hashtextextended('booking:' || v_booking.property_id, 0));
     select * into v_property from public.properties where id = v_booking.property_id;
     if not found then
       return jsonb_build_object('ok', false, 'message', 'Property not found.');
@@ -390,10 +384,6 @@ begin
       return jsonb_build_object('ok', false, 'message', format('Already %s.', v_before));
     end if;
     if p_action = 'approve' then
-      if v_property.status = 'inactive' then
-        return jsonb_build_object('ok', false, 'message',
-          'This property is retired, so its requests can''t be approved. You can still decline this one.');
-      end if;
       if exists (
         select 1 from public.bookings b
          where b.property_id = v_booking.property_id and b.status = 'approved'
@@ -591,89 +581,7 @@ revoke all on function public.agent_booking(text, jsonb, text) from public, anon
 grant execute on function public.agent_booking(text, jsonb, text) to authenticated;
 
 -- ============================================================================
--- 5. The table's own rules
---    enforce_booking_transitions() checks every write to bookings, whichever way
---    it comes. This is 20260702000004's version plus the two rules for a home
---    that is closed.
--- ============================================================================
-create or replace function public.enforce_booking_transitions()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_is_admin boolean := public.is_admin()
-    or public.is_property_admin(new.property_id);
-  v_home text := (select p.status::text from public.properties p where p.id = new.property_id);
-begin
-  -- Everyone, admins included: no new, moved or newly approved stay at a retired
-  -- home. Stays already there can still be cancelled, declined or edited.
-  if v_home = 'inactive' and new.status in ('pending', 'approved') and (
-    tg_op = 'INSERT'
-    or new.property_id is distinct from old.property_id
-    or (new.status = 'approved' and old.status <> 'approved')
-  ) then
-    raise exception 'This property is retired, so it can''t be booked.'
-      using errcode = 'check_violation';
-  end if;
-
-  if v_is_admin then
-    return new;
-  end if;
-
-  if tg_op = 'INSERT' then
-    if new.status not in ('pending', 'approved') then
-      raise exception 'bookings: requester cannot insert with status %', new.status
-        using errcode = 'check_violation';
-    end if;
-    if new.status = 'approved'
-      and new.approved_by is distinct from new.requested_by then
-      raise exception 'bookings: requester cannot approve as another user'
-        using errcode = 'check_violation';
-    end if;
-    if new.status = 'approved'
-      and public.booking_touches_peak(new.property_id, new.start_date, new.end_date) then
-      raise exception 'bookings: peak-period dates require admin approval'
-        using errcode = 'check_violation';
-    end if;
-    if new.status = 'approved' and v_home = 'maintenance' then
-      raise exception 'This property is in maintenance, so an admin has to approve stays there.'
-        using errcode = 'check_violation';
-    end if;
-    if new.status = 'pending'
-      and (new.approved_by is not null or new.approved_at is not null) then
-      raise exception 'bookings: pending insert cannot carry approval columns'
-        using errcode = 'check_violation';
-    end if;
-    return new;
-  end if;
-
-  -- UPDATE path (OLD is bound).
-  if old.status not in ('pending', 'approved') then
-    raise exception 'bookings: status % is final and cannot be edited by the requester', old.status
-      using errcode = 'check_violation';
-  end if;
-  if new.status not in ('pending', 'cancelled') then
-    raise exception 'bookings: only admins can set status to %', new.status
-      using errcode = 'check_violation';
-  end if;
-  if new.approved_by is distinct from old.approved_by then
-    raise exception 'bookings: requester cannot modify approved_by'
-      using errcode = 'check_violation';
-  end if;
-  if new.approved_at is distinct from old.approved_at then
-    raise exception 'bookings: requester cannot modify approved_at'
-      using errcode = 'check_violation';
-  end if;
-
-  return new;
-end;
-$$;
-revoke all on function public.enforce_booking_transitions() from public, anon, authenticated;
-
--- ============================================================================
--- 6. No other way in for an agent's token
+-- 5. No other way in for an agent's token
 --    The functions above run as their owner, so these don't apply to them.
 -- ============================================================================
 create policy "bookings: agents add through the connector" on public.bookings
