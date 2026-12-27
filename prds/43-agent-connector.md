@@ -393,7 +393,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Open forms run** (`open-forms.mjs`): 14 checks in a real browser, all pass. The edit form, a contact and Smart Intake, each while the page changes underneath.
 - **Database suite** (`supabase/tests/prd43-s2b.sql`): 141 checks, all pass.
 - **Headings test** (`prd43-s2b-headings.mjs`): about 90,000 random documents compared with the site's Markdown parser. One differs (an empty bullet straight after indented code that follows a quote).
-- The parity run (222), bookings run (211) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
+- The parity run (222), bookings run (223) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
 
 **Rollout:** apply after `20261227000001`, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved.
 
