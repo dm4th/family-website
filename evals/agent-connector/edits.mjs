@@ -72,8 +72,8 @@ const BOTH = [
   ["adds a contact", ["addPropertyContact", EDIT, [P1, "p43-one"], NEW_CONTACT], ["add_property_contact", { property: "p43-one", ...NEW_CONTACT }]],
   ["adds one with only a label", ["addPropertyContact", EDIT, [P1, "p43-one"], { label: "Roofer", kind: "on_the_ground", name: "", phone: "", email: "", notes: "" }], ["add_property_contact", { property: "p43-one", label: "Roofer" }]],
   ["adds one with no label", ["addPropertyContact", EDIT, [P1, "p43-one"], { ...NEW_CONTACT, label: " " }], ["add_property_contact", { property: "p43-one", ...NEW_CONTACT, label: " " }], "refused"],
-  ["changes a contact", ["updatePropertyContact", EDIT, [PLUMBER, "p43-one"], { ...PLUMBER_NOW, phone: "555-0161", notes: "" }], ["update_property_contact", { contact_id: PLUMBER, phone: "555-0161", notes: "" }]],
-  ["clears a contact's label", ["updatePropertyContact", EDIT, [PLUMBER, "p43-one"], { ...PLUMBER_NOW, label: "" }], ["update_property_contact", { contact_id: PLUMBER, label: "" }], "refused"],
+  ["changes a contact", ["updatePropertyContact", EDIT, [PLUMBER, "p43-one"], { ...PLUMBER_NOW, phone: "555-0161", notes: "", opened_with: JSON.stringify(PLUMBER_NOW) }], ["update_property_contact", { contact_id: PLUMBER, phone: "555-0161", notes: "" }]],
+  ["clears a contact's label", ["updatePropertyContact", EDIT, [PLUMBER, "p43-one"], { ...PLUMBER_NOW, label: "", opened_with: JSON.stringify(PLUMBER_NOW) }], ["update_property_contact", { contact_id: PLUMBER, label: "" }], "refused"],
   ["adds a reminder", ["addPropertyReminder", CAL, [P1, "p43-one"], { ...BILL, recurrence: "monthly" }], ["add_reminder", { property: "p43-one", ...BILL, repeats: "monthly" }]],
   ["adds a reminder with no name", ["addPropertyReminder", CAL, [P1, "p43-one"], { ...BILL, title: " ", recurrence: "none" }], ["add_reminder", { property: "p43-one", ...BILL, title: " " }], "refused"],
   ["sends feedback", ["submitFeedback", "/properties", [], { category: "problem", message: " The map is upside down. " }], ["submit_feedback", { category: "problem", message: " The map is upside down. " }]],
@@ -134,6 +134,64 @@ let p = await call(1, "update_property_how_to", change);
 await direct(browserToken(2), `properties?id=eq.${P1}`, { method: "PATCH", body: JSON.stringify({ how_to: START.replace("Tuesday", "Wednesday") }) });
 r = await call(1, "update_property_how_to", { ...change, confirm_token: p.confirm_token });
 check(r.isError && /changed since the preview/.test(r.message) && doc().includes("Wednesday"), "the text changed since the preview: refused, and the site's edit stands", r);
+
+// ---- A form on the site that was open while an agent changed the page
+const COLUMNS = "name, location, address, description, how_to, guidelines, amenities, wifi_network, wifi_password, status, max_guests, peak_period_ranges";
+const values = () => JSON.parse(sql(`select to_jsonb(x) from (select ${COLUMNS} from properties where id = '${P1}') x`));
+const history = () => JSON.parse(sql(`select coalesce(json_agg(diff order by created_at, id), '[]') from revisions where entity_type in ('property', 'property_contact')`));
+/** The whole edit form as a browser sends it: line breaks as CRLF, and what it opened with. */
+const form = (was, typed = {}) => {
+  const now = { ...was, ...typed };
+  return Object.fromEntries([...Object.entries(now).map(([k, v]) => [k, k === "amenities" ? (v ?? []).join("\r\n") : k === "peak_period_ranges" ? JSON.stringify(v ?? []) : String(v ?? "").replace(/\r?\n/g, "\r\n")]), ["opened_with", JSON.stringify(was)]]);
+};
+const saveForm = (n, was, typed) => viaSite(n, EDIT, "updateProperty", [P1], form(was, typed));
+const original = values();
+for (const [who, n] of Object.entries({ member: 1, "property admin": 9, "site admin": 2 })) {
+  clear();
+  let was = values();
+  r = await saveForm(n, was, {});
+  check(r.status === "saved" && equal(values(), was) && history().length === 0, `${who}'s form: nothing changed, nothing written`, r);
+  await viaTool(1, "add_property_how_to", { property: "p43-one", field: "how_to", section: "Cleaning", text: "Mop." });
+  const withAgent = doc();
+  r = await saveForm(n, was, { address: "9 New Road" });
+  check(r.status === "saved" && doc() === withAgent && withAgent.includes("Mop.") && values().address === "9 New Road" && equal(Object.keys(history().at(-1)), ["address"]), `${who}'s form: saving something else keeps the agent's edit`, [r, history()]);
+  r = await saveForm(n, was, { address: "10 New Road", how_to: "Mine." });
+  check(r.status === "error" && r.message.startsWith("Address and How things work here changed while you had this page open, so nothing was saved.") && doc() === withAgent && values().address === "9 New Road", `${who}'s form: changing the same things is refused, and nothing is saved`, r);
+  was = values();
+  r = await saveForm(n, was, { how_to: `${was.how_to}\n\nMine.`, amenities: ["Dock", "Kayak"], description: "" });
+  check(r.status === "saved" && doc().replaceAll("\r", "") === `${withAgent}\n\nMine.` && equal(values().amenities, ["Dock", "Kayak"]) && values().description === null, `${who}'s form: opened again, it saves`, [r, values()]);
+  was = values();
+  r = await saveForm(n, was, { status: "maintenance", max_guests: 3, peak_period_ranges: [{ start: "07-01", end: "08-31" }] });
+  const admin = n !== 1;
+  check(r.status === "saved" && (values().status === "maintenance") === admin && (values().max_guests === 3) === admin && equal(values().peak_period_ranges, admin ? [{ end: "08-31", start: "07-01" }] : was.peak_period_ranges), `${who}'s form: status, guests and peak dates ${admin ? "save" : "are left alone"}`, [r, values()]);
+  await direct(browserToken(2), `properties?id=eq.${P1}`, { method: "PATCH", body: JSON.stringify(original) });
+}
+clear();
+let was = values();
+r = await viaSite(1, EDIT, "updateProperty", [P1], { ...form(was, { address: "x" }), opened_with: "" });
+check(r.status === "error" && /out of date/.test(r.message) && values().address === was.address, "a form that doesn't say what it opened with saves nothing", r);
+r = await viaSite(1, EDIT, "updateProperty", [P1], { guidelines: "Shoes off.", opened_with: JSON.stringify({ guidelines: was.guidelines }) });
+check(r.status === "saved" && equal(values(), { ...was, guidelines: "Shoes off." }), "a form with one field leaves the rest alone", r);
+r = await viaSite(3, "/properties/p43-one", "updateProperty", [P1], form(values(), { address: "x" }));
+check(r.status === "error" && values().address === was.address, "a guest's save is refused", r);
+clear(); was = values();
+const FIELDS = { location: "L", address: "A", description: "D", guidelines: "G", wifi_network: "W", wifi_password: "P" };
+const together = await Promise.all([...Object.entries(FIELDS).map(([k, v]) => saveForm(1, was, { [k]: v })), viaTool(1, "add_property_how_to", { property: "p43-one", field: "how_to", section: "Cleaning", text: "Mop." })]);
+const landed = values(), said = together.slice(0, -1).map((x) => x.status === "saved");
+check(doc().includes("Mop.") && Object.entries(FIELDS).every(([k, v], i) => (landed[k] === v) === said[i]) && said.filter(Boolean).length >= 5, "six forms and an agent at the same moment: each one saved, or was told it wasn't", [together, landed]);
+await direct(browserToken(2), `properties?id=eq.${P1}`, { method: "PATCH", body: JSON.stringify(original) });
+
+clear();
+const contact = () => JSON.parse(sql(`select to_jsonb(x) from (select label, kind, name, phone, email, notes from property_contacts where id = '${PLUMBER}') x`));
+const saveContact = (opened, typed) => viaSite(1, EDIT, "updatePropertyContact", [PLUMBER, "p43-one"], { ...Object.fromEntries(Object.entries({ ...opened, ...typed }).map(([k, v]) => [k, v ?? ""])), opened_with: JSON.stringify(opened) });
+let had = contact();
+await viaTool(1, "update_property_contact", { contact_id: PLUMBER, phone: "555-0161" });
+r = await saveContact(had, { notes: "Call first" });
+check(r.status === "saved" && contact().phone === "555-0161" && contact().notes === "Call first" && equal(Object.keys(history().at(-1)), ["notes"]), "contact form: saving something else keeps the agent's edit", [r, contact()]);
+r = await saveContact(had, { phone: "555-0999", name: "Paz" });
+check(r.status === "error" && r.message.startsWith("Phone changed while you had this page open") && contact().phone === "555-0161" && contact().name === "Pat Plumber", "contact form: changing the same thing is refused, and nothing is saved", r);
+r = await saveContact(had, { phone: "555-0161" });
+check(r.status === "saved" && contact().phone === "555-0161", "contact form: the same change twice isn't a clash", r);
 
 // ---- What people wrote can't steer a tool, and renders as it does from the site
 clear();

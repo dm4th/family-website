@@ -111,8 +111,8 @@ psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
 ## 5. Property edits, reminders and feedback (slice 2b)
 
 `edits.mjs` runs last in `parity.sh`, on the same stack, and expects
-`ALL PASSED` (172 checks). `SUITES="edits"` runs it alone. The database half
-(140 checks), and the comparison of the database's heading finder with the
+`ALL PASSED` (194 checks). `SUITES="edits"` runs it alone. The database half
+(141 checks), and the comparison of the database's heading finder with the
 site's Markdown parser on random documents:
 
 ```bash
@@ -120,6 +120,10 @@ supabase/tests/scratch-db.sh s2b
 psql -d s2b -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2b.sql
 node supabase/tests/prd43-s2b-headings.mjs s2b
 ```
+
+`SUITES="open-forms"` drives the site's own forms in a browser while the same
+property changes underneath (14 checks). It needs Playwright, installed globally
+or in the project. The document reader is a stand-in with a fixed answer.
 
 Each `supabase/tests` suite needs its own fresh database: the harness files
 replace shared helpers when they load.

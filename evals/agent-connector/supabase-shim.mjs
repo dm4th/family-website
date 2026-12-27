@@ -35,7 +35,7 @@ http
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () =>
-        json(200, JSON.parse(body).paths.map((path) => ({ path, error: null, signedURL: `/object/sign/x/${path}?token=t` }))),
+        json(200, JSON.parse(body).paths?.map((path) => ({ path, error: null, signedURL: `/object/sign/x/${path}?token=t` })) ?? { signedURL: "/object/sign/x?token=t" }),
       );
       return;
     }
@@ -48,6 +48,24 @@ http
         json(200, { id: `mail-${outbox.length}` });
       });
       return;
+    }
+    // A stored upload, and Anthropic's API: always the same reading of a document.
+    if (url.pathname.startsWith("/storage/v1/object/") && req.method === "POST") {
+      req.resume();
+      return json(200, url.pathname.startsWith("/storage/v1/object/list/") ? [] : { Key: url.pathname, Id: "1" });
+    }
+    if (url.pathname === "/anthropic/v1/messages") {
+      req.resume();
+      const found = (value) => ({ value, confidence: "high" });
+      const reading = {
+        transcription: found(null), suggestedGuidelines: found("Shoes off indoors."), suggestedHowTo: found("Bins go out on Monday."),
+        suggestedContacts: [], suggestedReminders: [], flaggedCredentials: [],
+        wifi: { network: "Test-Net", password: "test-pass", confidence: "high" },
+      };
+      return json(200, {
+        id: "msg_1", type: "message", role: "assistant", model: "test", stop_reason: "end_turn", stop_sequence: null,
+        content: [{ type: "text", text: JSON.stringify(reading) }], usage: { input_tokens: 1, output_tokens: 1 },
+      });
     }
     if (url.pathname === "/__outbox") {
       mailDown = url.searchParams.get("down") === "1";

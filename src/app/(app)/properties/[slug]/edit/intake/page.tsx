@@ -2,7 +2,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
-import { canManageProperty } from "@/lib/property-auth";
 import { resolveViewer } from "@/lib/guest";
 import { isIntakeConfigured } from "@/lib/intake/extract";
 import { loadIntakeDocuments } from "@/lib/intake/documents";
@@ -41,8 +40,6 @@ export default async function PropertyIntakePage({
     .eq("slug", slug)
     .single();
   if (error || !property) notFound();
-
-  const { ok: canManage } = await canManageProperty(property.id);
 
   // Listed whether or not reading is currently configured: documents already
   // stored still need an owner control, and pulling the API key shouldn't lock
@@ -85,7 +82,6 @@ export default async function PropertyIntakePage({
               status: property.status,
               max_guests: property.max_guests ?? null,
             }}
-            canManage={canManage}
             initialMode={
               mode === "voice"
                 ? "voice"

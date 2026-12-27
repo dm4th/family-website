@@ -4,10 +4,37 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { recordRevision } from "@/lib/revisions";
 import { canManageProperty } from "@/lib/property-auth";
+import {
+  OPENED_WITH_MISSING,
+  changedFields,
+  changedMeanwhile,
+  differ,
+  readOpenedWith,
+  sameLine,
+  sameText,
+} from "@/lib/form-merge";
+
+type PeakRange = { start: string; end: string };
+
+/** The fields the property forms edit, as stored. */
+export type PropertyValues = {
+  name: string;
+  location: string | null;
+  address: string | null;
+  description: string | null;
+  how_to: string | null;
+  guidelines: string | null;
+  amenities: string[];
+  wifi_network: string | null;
+  wifi_password: string | null;
+  status: string;
+  max_guests: number | null;
+  peak_period_ranges: PeakRange[];
+};
 
 export type PropertyFormState =
   | { status: "idle" }
-  | { status: "saved" }
+  | { status: "saved"; values: PropertyValues }
   | { status: "error"; message: string };
 
 type AmenityList = string[];
@@ -116,141 +143,196 @@ export async function updateProperty(
     return { status: "error", message: "Not signed in" };
   }
 
-  // Pull current state for diffing.
-  const { data: current, error: currentErr } = await supabase
-    .from("properties")
-    .select(
-      "slug, name, location, address, description, how_to, guidelines, amenities, wifi_network, wifi_password, status, max_guests, peak_period_ranges",
-    )
-    .eq("id", propertyId)
-    .single();
-  if (currentErr || !current) {
-    return { status: "error", message: "Property not found" };
-  }
-
-  // Status changes are gated to site admins OR property admins for this
-  // specific property. Wiki text edits are open to all signed-in members.
+  // Status, max guests and peak periods are for site admins OR property admins
+  // of this property. Wiki text edits are open to all signed-in members.
   const { ok: canChangeStatus } = await canManageProperty(propertyId);
+  const read = readPropertyForm(formData, canChangeStatus);
+  if ("message" in read) return { status: "error", message: read.message };
+  const { typed } = read;
 
-  const name = readText(formData, "name");
-  if (!name) {
-    return { status: "error", message: "Name is required." };
+  const opened = readOpenedWith(formData);
+  if (!opened || Object.keys(typed).some((k) => !(k in opened))) {
+    return { status: "error", message: OPENED_WITH_MISSING };
   }
+  const changed = changedFields(typed, opened, SAME);
 
-  // Booking-config inputs (admin-only).
-  let nextMaxGuests: number | null = current.max_guests ?? null;
-  let nextPeakRanges: { start: string; end: string }[] =
-    (current.peak_period_ranges ?? []) as { start: string; end: string }[];
-  if (canChangeStatus) {
-    const raw = readText(formData, "max_guests");
-    if (raw === null) {
-      nextMaxGuests = null;
-    } else {
-      const n = Number.parseInt(raw, 10);
-      if (!Number.isFinite(n) || n < 1) {
-        return { status: "error", message: "Max guests must be a positive number." };
-      }
-      nextMaxGuests = n;
+  // The write only lands on the row as it was checked (`updated_at` moves with
+  // every write). If someone else's change slips in between, check again.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { data: current, error: currentErr } = await supabase
+      .from("properties")
+      .select(`slug, updated_at, ${VALUE_COLUMNS}`)
+      .eq("id", propertyId)
+      .single();
+    if (currentErr || !current) {
+      return { status: "error", message: "Property not found" };
     }
-    const peakRaw = readText(formData, "peak_period_ranges");
-    if (peakRaw !== null) {
-      try {
-        const parsed = JSON.parse(peakRaw);
-        if (!Array.isArray(parsed)) throw new Error("not array");
-        const valid: { start: string; end: string }[] = [];
-        for (const r of parsed) {
-          if (
-            !r ||
-            typeof r.start !== "string" ||
-            typeof r.end !== "string" ||
-            !/^\d{2}-\d{2}$/.test(r.start) ||
-            !/^\d{2}-\d{2}$/.test(r.end)
-          ) {
-            return {
-              status: "error",
-              message: "Peak periods must be MM-DD → MM-DD pairs.",
-            };
-          }
-          valid.push({ start: r.start, end: r.end });
-        }
-        nextPeakRanges = valid;
-      } catch {
-        return { status: "error", message: "Invalid peak periods." };
-      }
+    const stored = storedValues(current);
+
+    // Two people making the same change isn't a clash, and needs no write.
+    const toWrite = changed.filter((k) => differ(SAME[k], typed[k], stored[k]));
+    const clashes = toWrite.filter((k) => differ(SAME[k], stored[k], opened[k]));
+    if (clashes.length) {
+      return { status: "error", message: changedMeanwhile(clashes.map((k) => LABELS[k])) };
     }
+    if (toWrite.length === 0) return { status: "saved", values: stored };
+
+    const pick = (from: Partial<PropertyValues>) =>
+      Object.fromEntries(toWrite.map((k) => [k, from[k]]));
+    const { data: after, error: updateErr } = await supabase
+      .from("properties")
+      .update({ ...pick(typed), updated_by: user.id })
+      .eq("id", propertyId)
+      .eq("updated_at", current.updated_at)
+      .select(VALUE_COLUMNS)
+      .maybeSingle();
+    if (updateErr) {
+      return { status: "error", message: updateErr.message };
+    }
+    if (!after) continue;
+
+    await recordRevision({
+      entityType: "property",
+      entityId: propertyId,
+      changedBy: user.id,
+      before: forHistory(pick(stored)),
+      after: forHistory(pick(typed)),
+    });
+
+    revalidatePath(`/properties/${current.slug}`);
+    revalidatePath(`/properties/${current.slug}/edit`);
+    revalidatePath("/properties");
+    return { status: "saved", values: storedValues(after) };
   }
+  return { status: "error", message: "Could not save. Please try again." };
+}
 
-  const next = {
-    name,
-    location: readText(formData, "location"),
-    address: readText(formData, "address"),
-    description: readText(formData, "description"),
-    how_to: readText(formData, "how_to"),
-    guidelines: readText(formData, "guidelines"),
-    amenities: parseAmenities(readText(formData, "amenities")),
-    // Wi-Fi is a wiki field like how_to: any non-guest member may maintain it,
-    // and it sits deliberately outside the privileged-column guard (PRD 36).
-    wifi_network: readText(formData, "wifi_network"),
-    wifi_password: readText(formData, "wifi_password"),
-    status: canChangeStatus
-      ? (readText(formData, "status") ?? current.status)
-      : current.status,
+const VALUE_COLUMNS =
+  "name, location, address, description, how_to, guidelines, amenities, wifi_network, wifi_password, status, max_guests, peak_period_ranges";
+
+type Field = keyof PropertyValues;
+
+/** What each field is called on the form. */
+const LABELS: Record<Field, string> = {
+  name: "Name",
+  location: "Location",
+  address: "Address",
+  description: "About",
+  how_to: "How things work here",
+  guidelines: "House rules",
+  amenities: "Amenities",
+  wifi_network: "Wi-Fi network",
+  wifi_password: "Wi-Fi password",
+  status: "Status",
+  max_guests: "Max guests",
+  peak_period_ranges: "Peak periods",
+};
+
+const asIs = (v: unknown) => v;
+const SAME: Record<Field, (v: unknown) => unknown> = {
+  name: sameLine,
+  location: sameLine,
+  address: sameLine,
+  description: sameText,
+  how_to: sameText,
+  guidelines: sameText,
+  amenities: (v) => (Array.isArray(v) ? parseAmenities(v.join("\n")) : []),
+  wifi_network: sameLine,
+  wifi_password: sameLine,
+  status: asIs,
+  max_guests: asIs,
+  peak_period_ranges: (v) =>
+    Array.isArray(v) ? v.map((r: PeakRange) => [r?.start, r?.end]) : [],
+};
+
+function storedValues(row: Record<Field, unknown>): PropertyValues {
+  const values = Object.fromEntries(
+    (Object.keys(LABELS) as Field[]).map((k) => [k, row[k] ?? null]),
+  ) as PropertyValues;
+  return {
+    ...values,
+    amenities: values.amenities ?? [],
+    peak_period_ranges: values.peak_period_ranges ?? [],
   };
+}
 
-  // Validate status enum if the admin submitted one.
-  if (!["active", "maintenance", "inactive"].includes(next.status)) {
-    return { status: "error", message: "Invalid status value." };
+/** History keeps peak periods as text. */
+function forHistory(values: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries(values).map(([k, v]) => [
+      k,
+      k === "peak_period_ranges" ? JSON.stringify(v ?? []) : (v ?? null),
+    ]),
+  ) as Record<string, string | number | string[] | null>;
+}
+
+/** The fields this form has, read and checked. A field it doesn't have is left alone. */
+function readPropertyForm(
+  formData: FormData,
+  canChangeStatus: boolean,
+): { typed: Partial<PropertyValues> } | { message: string } {
+  const typed: Partial<PropertyValues> = {};
+
+  if (formData.has("name")) {
+    const name = readText(formData, "name");
+    if (!name) return { message: "Name is required." };
+    typed.name = name;
   }
-
-  const { error: updateErr } = await supabase
-    .from("properties")
-    .update({
-      name: next.name,
-      location: next.location,
-      address: next.address,
-      description: next.description,
-      how_to: next.how_to,
-      guidelines: next.guidelines,
-      amenities: next.amenities,
-      wifi_network: next.wifi_network,
-      wifi_password: next.wifi_password,
-      status: next.status,
-      max_guests: nextMaxGuests,
-      peak_period_ranges: nextPeakRanges,
-      updated_by: user.id,
-    })
-    .eq("id", propertyId);
-  if (updateErr) {
-    return { status: "error", message: updateErr.message };
+  // Wi-Fi is a wiki field like how_to: any non-guest member may maintain it,
+  // and it sits deliberately outside the privileged-column guard (PRD 36).
+  for (const key of [
+    "location",
+    "address",
+    "description",
+    "how_to",
+    "guidelines",
+    "wifi_network",
+    "wifi_password",
+  ] as const) {
+    if (formData.has(key)) typed[key] = readText(formData, key);
   }
+  if (formData.has("amenities")) {
+    typed.amenities = parseAmenities(readText(formData, "amenities"));
+  }
+  if (!canChangeStatus) return { typed };
 
-  await recordRevision({
-    entityType: "property",
-    entityId: propertyId,
-    changedBy: user.id,
-    before: {
-      name: current.name,
-      location: current.location,
-      address: current.address,
-      description: current.description,
-      how_to: current.how_to,
-      guidelines: current.guidelines,
-      amenities: current.amenities ?? [],
-      wifi_network: current.wifi_network,
-      wifi_password: current.wifi_password,
-      status: current.status,
-      max_guests: current.max_guests ?? null,
-      peak_period_ranges: JSON.stringify(current.peak_period_ranges ?? []),
-    },
-    after: {
-      ...next,
-      max_guests: nextMaxGuests,
-      peak_period_ranges: JSON.stringify(nextPeakRanges),
-    },
-  });
-
-  revalidatePath(`/properties/${current.slug}`);
-  revalidatePath(`/properties/${current.slug}/edit`);
-  revalidatePath("/properties");
-  return { status: "saved" };
+  const status = readText(formData, "status");
+  if (status !== null) {
+    if (!["active", "maintenance", "inactive"].includes(status)) {
+      return { message: "Invalid status value." };
+    }
+    typed.status = status;
+  }
+  if (formData.has("max_guests")) {
+    const raw = readText(formData, "max_guests");
+    const n = raw === null ? null : Number.parseInt(raw, 10);
+    if (n !== null && (!Number.isFinite(n) || n < 1)) {
+      return { message: "Max guests must be a positive number." };
+    }
+    typed.max_guests = n;
+  }
+  const peakRaw = readText(formData, "peak_period_ranges");
+  if (peakRaw !== null) {
+    try {
+      const parsed = JSON.parse(peakRaw);
+      if (!Array.isArray(parsed)) throw new Error("not array");
+      const valid: PeakRange[] = [];
+      for (const r of parsed) {
+        if (
+          !r ||
+          typeof r.start !== "string" ||
+          typeof r.end !== "string" ||
+          !/^\d{2}-\d{2}$/.test(r.start) ||
+          !/^\d{2}-\d{2}$/.test(r.end)
+        ) {
+          return { message: "Peak periods must be MM-DD → MM-DD pairs." };
+        }
+        valid.push({ start: r.start, end: r.end });
+      }
+      typed.peak_period_ranges = valid;
+    } catch {
+      return { message: "Invalid peak periods." };
+    }
+  }
+  return { typed };
 }

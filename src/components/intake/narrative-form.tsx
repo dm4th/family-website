@@ -23,11 +23,10 @@ import { useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { FormStatus } from "@/components/form-status";
+import { OpenedWith, keepTyped } from "@/components/opened-with";
 import { ReviewField, ReviewSection } from "@/components/intake/review-shell";
 import {
-  PropertyCarryFields,
   useNotifyOnSave,
-  type CarryableField,
   type IntakeProperty,
 } from "@/components/intake/property-carry-fields";
 import type { ExtractedField } from "@/lib/intake/schema";
@@ -37,7 +36,6 @@ const propertyInitial: PropertyFormState = { status: "idle" };
 
 export function NarrativeForm({
   property,
-  canManage,
   field,
   sectionLabel,
   fieldLabel,
@@ -48,7 +46,6 @@ export function NarrativeForm({
   rows = 8,
 }: {
   property: IntakeProperty;
-  canManage: boolean;
   field: "guidelines" | "how_to";
   sectionLabel: string;
   fieldLabel: string;
@@ -64,9 +61,9 @@ export function NarrativeForm({
   const [dismissed, setDismissed] = useState(false);
   useNotifyOnSave(state.status === "saved", onSaved);
 
-  // Read at render, so a sibling form's save (which refreshes the property
-  // upstream) is reflected here rather than frozen at page load.
-  const existing = property[field];
+  // Fixed when the box opens: it's the text in the box, and what the save
+  // compares with to see if someone else changed it since.
+  const [existing] = useState(property[field]);
 
   // Nothing to offer if the source had nothing for this field.
   if (!proposed.value || dismissed) return null;
@@ -98,12 +95,8 @@ export function NarrativeForm({
             : "There are already notes here, so we’ve put the new lines underneath the ones you had. Nothing is lost. Edit the box however you like before saving."}
         </p>
       ) : null}
-      <form action={formAction} className="flex flex-col gap-4">
-        <PropertyCarryFields
-          property={property}
-          canManage={canManage}
-          omit={[field as CarryableField]}
-        />
+      <form {...keepTyped(formAction)} className="flex flex-col gap-4">
+        <OpenedWith values={{ [field]: existing }} />
 
         <ReviewField
           label={fieldLabel}

@@ -376,6 +376,12 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - A new section takes the size the field's other sections use, or `##` in an empty field.
 - The preview has the exact text to be saved, its field and section and, for an update, the text it replaces. If that field changes before the confirmation, the tool refuses and asks for a new preview. Changes to other fields don't matter.
 
+**When a form on the site is open while the page changes** (Dan, 2026-12-27)
+- The property form, the contact forms and Smart Intake's review forms each send what they opened with. The server saves only the fields the person changed, so an agent's edit, or another person's, stays.
+- If one of the fields they changed has changed since, nothing is saved. The form names it and keeps everything they typed.
+- The check and the write can't be split by another change: a property is written only if the row is still as it was checked, and a contact is locked.
+- The pieces to reuse: [form-merge.ts](../src/lib/form-merge.ts) and [opened-with.tsx](../src/components/opened-with.tsx). Editing a reminder still saves its whole form; no agent tool edits one.
+
 **Decisions made during build**
 - **The rules for sections are in the database, not the route**, so they hold however an agent's token is used.
 - **An identical contact, reminder, piece of feedback or added text is refused** for an agent, so a second conversation can't add it twice.
@@ -383,15 +389,15 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - Added text can be up to 20,000 characters. Saved Markdown goes through the site's one renderer, which shows raw HTML as plain text and removes unsafe links, whoever wrote it.
 
 **Verification so far** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
-- **Edits run** (`edits.mjs`): 172 checks, all pass. Guest, member, property admin and site admin, through the tool and through the site where both exist.
-- **Database suite** (`supabase/tests/prd43-s2b.sql`): 140 checks, all pass.
+- **Edits run** (`edits.mjs`): 194 checks, all pass. Guest, member, property admin and site admin, through the tool and through the site where both exist, and saving a form that was open while the page changed.
+- **Open forms run** (`open-forms.mjs`): 14 checks in a real browser, all pass. The edit form, a contact and Smart Intake, each while the page changes underneath.
+- **Database suite** (`supabase/tests/prd43-s2b.sql`): 141 checks, all pass.
 - **Headings test** (`prd43-s2b-headings.mjs`): about 90,000 random documents compared with the site's Markdown parser. One differs (an empty bullet straight after indented code that follows a quote).
 - The parity run (222), bookings run (211) and end-to-end run (22) pass, and slice 1a's two database suites. The other eleven suites in `supabase/tests` print the same results with and without the migration.
 
 **Rollout:** apply after `20261227000001`, **then** deploy. The live app keeps working in between: slice 2a's build was run on the new schema, both runs passed (222 and 211), and contacts, reminders, feedback and the property form all saved. The new app needs the migration first, or no contact, reminder or feedback can be saved.
 
 **Still to do**
-- What the property form does when the page changes while someone has it open (with Dan).
 - The Claude Security scan.
 
 ## Open follow-ups

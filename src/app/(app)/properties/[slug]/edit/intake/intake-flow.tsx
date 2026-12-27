@@ -192,11 +192,9 @@ type CrossPhase =
 
 export function IntakeFlow({
   property: initialProperty,
-  canManage,
   initialMode,
 }: {
   property: IntakeProperty;
-  canManage: boolean;
   /** Set when the member arrived through one of the edit page's named doors. */
   initialMode?: "voice" | "paste" | "gdoc";
 }) {
@@ -583,7 +581,6 @@ export function IntakeFlow({
             <PasteReview
               property={property}
               extraction={phase.extraction}
-              canManage={canManage}
               onStartOver={() => setPhase({ name: "paste" })}
               onPropertySaved={handlePropertySaved}
               // The contact checklist saves many at once, so it reports how
@@ -618,7 +615,6 @@ export function IntakeFlow({
             <NoteReview
               property={property}
               extraction={phase.extraction}
-              canManage={canManage}
               source="voice"
               onStartOver={() => setPhase({ name: "dictate" })}
               onPropertySaved={handlePropertySaved}
@@ -660,7 +656,6 @@ export function IntakeFlow({
             <NoteReview
               property={property}
               extraction={phase.extraction}
-              canManage={canManage}
               onStartOver={() => setPhase({ name: "idle" })}
               onPropertySaved={handlePropertySaved}
               onItemSaved={() => setSavedCount((n) => n + 1)}
@@ -678,7 +673,6 @@ export function IntakeFlow({
             <ContactReview
               property={property}
               extraction={phase.extraction}
-              canManage={canManage}
               onStartOver={() => setPhase({ name: "idle" })}
               onPropertySaved={handlePropertySaved}
               propertyBusy={refreshing}

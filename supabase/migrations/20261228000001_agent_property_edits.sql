@@ -534,6 +534,7 @@ declare
   v_before jsonb;
   v_after jsonb;
   v_diff jsonb;
+  v_clash jsonb;
   v_refused jsonb := public.refuse_property_edit();
 begin
   if v_refused is not null then
@@ -574,6 +575,13 @@ begin
   else
     select coalesce(jsonb_object_agg(f, jsonb_build_object('before', v_before -> f, 'after', v_after -> f)), '{}')
       into v_diff from unnest(c_fields) f where v_before -> f is distinct from v_after -> f;
+    -- The site's form sends what it opened with. If one of the fields this
+    -- changes has changed since, nothing is saved.
+    select jsonb_agg(d.f order by array_position(c_fields, d.f)) into v_clash from jsonb_object_keys(v_diff) d(f)
+     where p_args -> 'was' ? d.f and p_args -> 'was' -> d.f is distinct from v_before -> d.f;
+    if v_clash is not null then
+      return jsonb_build_object('ok', false, 'message', 'This contact has changed since.', 'changed', v_clash);
+    end if;
   end if;
 
   -- An agent that lost an answer and started over doesn't do it twice.

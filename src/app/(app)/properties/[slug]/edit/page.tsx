@@ -116,22 +116,23 @@ export default async function PropertyEditPage({
         <PropertyEditForm
           property={{
             id: property.id,
-            name: property.name,
-            location: property.location,
-            address: property.address,
-            description: property.description,
-            how_to: property.how_to,
-            guidelines: property.guidelines,
-            amenities: property.amenities ?? [],
-            wifi_network: property.wifi_network,
-            wifi_password: property.wifi_password,
-            status: property.status,
-            max_guests: property.max_guests ?? null,
-            peak_period_ranges:
-              (property.peak_period_ranges ?? []) as {
+            values: {
+              name: property.name,
+              location: property.location,
+              address: property.address,
+              description: property.description,
+              how_to: property.how_to,
+              guidelines: property.guidelines,
+              amenities: property.amenities ?? [],
+              wifi_network: property.wifi_network,
+              wifi_password: property.wifi_password,
+              status: property.status,
+              max_guests: property.max_guests ?? null,
+              peak_period_ranges: (property.peak_period_ranges ?? []) as {
                 start: string;
                 end: string;
               }[],
+            },
           }}
           canChangeStatus={canManage}
         />

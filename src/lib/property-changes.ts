@@ -9,7 +9,10 @@
 import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-type SaveResult = { ok: true; id: string } | { ok: false; message: string };
+type SaveResult =
+  | { ok: true; id: string; words?: { after?: Record<string, string | null> } }
+  // `changed`: the fields someone else changed since `was`.
+  | { ok: false; message: string; changed?: string[] };
 
 /** Make a change as the signed-in browser user. The history comes with it. */
 export async function saveChange(
@@ -19,7 +22,7 @@ export async function saveChange(
     | "update_property_contact"
     | "add_reminder"
     | "submit_feedback",
-  args: Record<string, string | null>,
+  args: Record<string, string | null | Record<string, unknown>>,
   failed: string,
 ): Promise<SaveResult> {
   const { data, error } = await supabase.rpc("save_change", {

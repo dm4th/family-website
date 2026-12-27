@@ -43,7 +43,6 @@ const contactInitial: ContactFormState = { status: "idle" };
 export function NoteReview({
   property,
   extraction,
-  canManage,
   source = "photo",
   onStartOver,
   onPropertySaved,
@@ -52,7 +51,6 @@ export function NoteReview({
 }: {
   property: IntakeProperty;
   extraction: NoteExtraction;
-  canManage: boolean;
   /**
    * Where the text came from. The routing below is identical either way — that
    * reuse is the point of PRD 34 — but the framing can't be: telling someone who
@@ -107,7 +105,6 @@ export function NoteReview({
 
       <NarrativeForm
         property={property}
-        canManage={canManage}
         field="guidelines"
         sectionLabel="House guidelines"
         fieldLabel="Guidelines"
@@ -122,7 +119,6 @@ export function NoteReview({
 
       <NarrativeForm
         property={property}
-        canManage={canManage}
         field="how_to"
         sectionLabel="How things work"
         fieldLabel="How to"

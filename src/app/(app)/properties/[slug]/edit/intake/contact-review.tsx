@@ -15,9 +15,9 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FormStatus } from "@/components/form-status";
+import { OpenedWith, keepTyped } from "@/components/opened-with";
 import { ReviewField, ReviewSection } from "@/components/intake/review-shell";
 import {
-  PropertyCarryFields,
   useNotifyOnSave,
   type IntakeProperty,
 } from "@/components/intake/property-carry-fields";
@@ -34,14 +34,12 @@ const propertyInitial: PropertyFormState = { status: "idle" };
 export function ContactReview({
   property,
   extraction,
-  canManage,
   onStartOver,
   onPropertySaved,
   propertyBusy,
 }: {
   property: IntakeProperty;
   extraction: ContactExtraction;
-  canManage: boolean;
   onStartOver: () => void;
   /** Fired after any write to the property, so sibling forms re-read it. */
   onPropertySaved: () => void;
@@ -58,7 +56,6 @@ export function ContactReview({
       <AddressReviewForm
         property={property}
         extraction={extraction}
-        canManage={canManage}
         onSaved={onPropertySaved}
         busy={propertyBusy}
       />
@@ -198,20 +195,17 @@ function ContactReviewForm({
  * The secondary target: fill in the property's address when the bill clearly
  * shows a service address and we don't have one yet. Offered, never assumed.
  *
- * `updateProperty` writes every field it reads, so the fields the member isn't
- * editing here ride along via `PropertyCarryFields` — see that component for why
- * the carry set is what it is.
+ * `updateProperty` saves only the field this form has, and refuses if someone
+ * has added an address since.
  */
 function AddressReviewForm({
   property,
   extraction,
-  canManage,
   onSaved,
   busy,
 }: {
   property: IntakeProperty;
   extraction: ContactExtraction;
-  canManage: boolean;
   onSaved: () => void;
   busy: boolean;
 }) {
@@ -242,12 +236,9 @@ function AddressReviewForm({
         This property doesn&rsquo;t have an address yet, and the document seems to
         show one. Save it?
       </p>
-      <form action={formAction} className="flex flex-col gap-4">
-        <PropertyCarryFields
-          property={property}
-          canManage={canManage}
-          omit={["address"]}
-        />
+      <form {...keepTyped(formAction)} className="flex flex-col gap-4">
+        {/* Only offered when there's no address. */}
+        <OpenedWith values={{ address: null }} />
 
         <ReviewField
           label="Address"

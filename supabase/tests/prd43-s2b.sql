@@ -261,6 +261,7 @@ begin
   perform pg_temp.be(1, 'browser');
   perform pg_temp.t('site: a contact, a reminder and feedback', (public.save_change('add_property_contact', c) ->> 'ok')::boolean and (public.save_change('add_reminder', x) ->> 'ok')::boolean
     and (public.save_change('submit_feedback', '{"message": "Hello"}') ->> 'ok')::boolean);
+  perform pg_temp.t('site: a contact that changed since is refused', public.save_change('update_property_contact', jsonb_build_object('contact_id', cid, 'name', 'Zed', 'notes', 'Zed', 'was', jsonb_build_object('name', 'Someone else', 'notes', (select c.notes from public.property_contacts c where c.id = cid)))) -> 'changed' = '["name"]' and (select c.name is distinct from 'Zed' and c.notes is distinct from 'Zed' from public.property_contacts c where c.id = cid));
   perform pg_temp.t('site: a contact''s label is required', public.save_change('update_property_contact', jsonb_build_object('contact_id', cid, 'label', '')) ->> 'message' = 'Label is required.');
   begin
     perform public.save_change('update_property_how_to', pg_temp.sec('Trash', 'x'));
