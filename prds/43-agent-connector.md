@@ -328,22 +328,22 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Decisions made during build**
 - **Previews for all four**, not just cancel and decline (Dan, 2026-12-26).
-- **Closed homes, on the site and for agents** (Dan, 2026-12-26): a retired home can't be booked, and a request at a home in maintenance always waits for an admin. A retired home's calendar page shows its calendar and a message, with no form.
+- **Closed homes, on the site and for agents** (Dan, 2026-12-26): a retired home can't be booked, and a request at a home in maintenance always waits for an admin. The bookings table holds to both (`enforce_booking_transitions()`, beside the peak-date rule), whatever writes to it. A request made before a home was retired can be declined, not approved (Dan, 2026-12-26). Stays already approved there stand, and can be edited or cancelled. A retired home's calendar page shows its calendar and a message, with no form.
 - **Emails** are the site's own, to the same people, and don't mention the agent. The app sends them after the change commits, at most once per confirmation, claimed with `agent_claim_emails()`. If the answer to the first call was lost, a repeat within the hour sends them if they hadn't gone. If sending fails, the stay stands and the agent is told, the same best effort as the site.
 - **Agents can't request a stay that starts before today** (Pacific time). The site leaves this unchecked, so a member can still record a past stay there.
 - **`cancel_my_booking` is for your own stays only**, even for an admin.
-- **Asking again for exactly the dates you already hold is refused** for an agent, so a second conversation can't book the same stay twice.
+- **Asking again for exactly the dates you already hold is refused** for an agent, so a second conversation can't book the same stay twice. Requests for one property take turns, so this holds when two arrive at once.
 - **Calls the MCP SDK rejects are not logged**: an unknown tool, a malformed id. They never reach a tool, so they read and change nothing, and logging them would let an app fill a member's log with noise. A call that reaches a tool and is refused is logged as `refused`.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint` and `next build` pass.
-- **Bookings run** (`bookings.mjs`): 211 checks, all pass. For a guest, a member, a property admin and a site admin, the same action through a tool and through the site's own server action leaves the same rows and the same emails. Also: someone else's stay, a property they don't run, overlapping, peak and past dates, closed homes, a used, expired, altered or borrowed confirmation, a repeated call, a disconnected agent, a deactivated person, and a failed log (nothing written). Emails go to a local outbox; none is sent.
-- **Database suite** (`supabase/tests/prd43-s2a.sql`): 94 checks, all pass.
+- **Bookings run** (`bookings.mjs`): 223 checks, all pass. For a guest, a member, a property admin and a site admin, the same action through a tool and through the site's own server action leaves the same rows and the same emails. Also: someone else's stay, a property they don't run, overlapping, peak and past dates, closed homes, a used, expired, altered or borrowed confirmation, a repeated call, several confirmations at once, a disconnected agent, a deactivated person, and a failed log (nothing written). Emails go to a local outbox; none is sent.
+- **Database suite** (`supabase/tests/prd43-s2a.sql`): 111 checks, all pass.
 - The parity run (222) and the end-to-end run (22) pass, and slice 1a's two database suites. Ten older suites in `supabase/tests` print the same results with and without the migration.
 - Walked in a browser against a scratch database: declining with a note at phone size, the maintenance hint, a retired home's calendar.
 - **Claude Security scan** of this branch's changes ran on 2026-12-26 (medium effort, all 32 changed files), and everything it raised is resolved.
 
-**Rollout:** apply the migration, **then** deploy. The live app keeps working in between: the build on `main` was run on the new schema, the parity run passed (222), and requesting, cancelling, approving and declining all saved. The new app needs the migration first, or no booking can be saved.
+**Rollout:** apply the migration, **then** deploy. The live app keeps working in between: the build on `main` was run on the new schema, the parity run passed (222), and requesting, cancelling, approving and declining all saved. The one exception: until the deploy, a member's request at a home in maintenance is refused with a message, because that app doesn't know to send it to an admin. So deploy soon after. The new app needs the migration first, or no booking can be saved.
 
 **Open follow-ups**
 - No tool changes a stay's dates: cancel and ask again, as on the site.
