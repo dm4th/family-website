@@ -455,7 +455,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **Who can use each matches the site** (Dan, 2026-12-27). Guests get none of them.
 - **The three changes follow the pattern set in slice 2a**, through `agent_change()`: preview, confirmation, then the change, its history entry and its log row in one transaction.
 - **One set of rules for pages and tools.** `/invite`, `/admin`, the property page and the agent all run `change_invitation()` and `change_property_status()`: the pages through `save_change()`, an agent through `agent_change()`.
-- **Migration** [20261229000001_agent_admin_tools.sql](../supabase/migrations/20261229000001_agent_admin_tools.sql). Not applied to prod yet. It adds functions only: no table, column or policy changes.
+- **Migration** [20261229000001_agent_admin_tools.sql](../supabase/migrations/20261229000001_agent_admin_tools.sql), on prod since 2026-12-28. It adds functions only: no table, column or policy changes.
 - **Key files:** [tools/admin.ts](../src/lib/mcp/tools/admin.ts), [admin-data.ts](../src/lib/admin-data.ts) (the roster and feedback reads the Admin pages share), [invitations.ts](../src/lib/invitations.ts) (the invitation email).
 
 **Inviting**
