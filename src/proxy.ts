@@ -1,9 +1,11 @@
-import { type NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { financeCsp, isFinancePath } from "@/lib/security/finance-csp";
 import { getSupabaseUrl } from "@/lib/supabase/env";
 import { updateSession } from "@/lib/supabase/middleware";
 
 export async function proxy(request: NextRequest) {
+  // TEMPORARY (PRD 47 s1 preview test): no sign-in, and no call to Supabase.
+  if (request.nextUrl.pathname === "/api/heic-test") return NextResponse.next();
   if (!isFinancePath(request.nextUrl.pathname)) {
     return await updateSession(request);
   }

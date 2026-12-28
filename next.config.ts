@@ -107,6 +107,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["libheif-js"],
   outputFileTracingIncludes: {
     "/api/mcp": ["./node_modules/libheif-js/**/*"],
+    "/api/heic-test": ["./node_modules/libheif-js/**/*", "./evals/agent-connector/photos/*"],
   },
   async headers() {
     return [
