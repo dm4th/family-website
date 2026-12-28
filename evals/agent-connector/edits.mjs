@@ -1,7 +1,7 @@
 // Property edits, reminders and feedback (PRD 43 s2b): the same change through
 // a tool and through the site's own action leaves the same rows, history and
 // emails. Then what only the tools have: sections, previews, confirmations,
-// repeats and failures. Run by parity.sh, last. Email goes to the shim's outbox.
+// repeats and failures. Run by parity.sh. Email goes to the shim's outbox.
 import fs from "node:fs";
 import { BASE, SUPABASE, agentToken, browserToken, cookie, id, rpc, sql } from "./stack.mjs";
 
@@ -287,6 +287,8 @@ const page = await (await fetch(`${BASE}/account/agents`, { headers: { cookie: c
 const LABELS = ["Added to a property&#x27;s how-to or house rules", "Changed a section of a property&#x27;s how-to or house rules", "Added a property contact", "Changed a property contact", "Added a property reminder", "Sent feedback about the site"];
 check(LABELS.every((l) => page.includes(l)), "Connected Agents says it in plain English", LABELS.filter((l) => !page.includes(l)));
 clear();
+// The suites after this one try every table there is, so leave none behind.
+sql("drop table kept_contacts");
 
 console.log(`${count} checks, ${failed ? `${failed} FAILED` : "ALL PASSED"}`);
 process.exit(failed ? 1 : 0);

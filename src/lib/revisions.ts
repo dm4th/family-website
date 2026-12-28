@@ -12,7 +12,8 @@ export type RevisionEntity =
   | "person"
   | "relationship"
   | "event"
-  | "story";
+  | "story"
+  | "invitation";
 
 type Scalar = string | number | boolean | null | undefined;
 type FieldValue = Scalar | Scalar[];

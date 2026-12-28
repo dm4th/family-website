@@ -1,17 +1,15 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { isStrongSession } from "@/lib/auth/strong-session-server";
 import { createClient } from "@/lib/supabase/server";
 import { sendEmail } from "@/lib/email/resend";
-import { invitationEmail } from "@/lib/email/invitation-email";
 import {
   signInSecurityResetAdminNotice,
   signInSecurityResetEmail,
 } from "@/lib/email/security-email";
-import type { InviteRelation } from "@/lib/db/schema";
+import { sendInvitationEmail } from "@/lib/invitations";
+import { saveChange } from "@/lib/property-changes";
 
 type AdminCheckedClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -37,9 +35,9 @@ async function requireAdmin(): Promise<AdminContext> {
 }
 
 // Any signed-in member (not a guest). Used by the invite actions, which PRD 24
-// opens up from admin-only to all members. RLS on `invitations` is the real
-// authority (insert-own, no admin-role unless is_admin); this is the app-layer
-// mirror so a guest never even reaches the write.
+// opens up from admin-only to all members. The database is the real authority
+// (change_invitation(), and RLS on `invitations`); this is the app-layer mirror
+// so a guest never even reaches the write.
 async function requireMember(): Promise<AdminContext> {
   const supabase = await createClient();
   const {
@@ -275,166 +273,44 @@ export type InvitationActionState =
   | { status: "sent"; email: string }
   | { status: "error"; message: string; needsStrong?: boolean };
 
-/** Allowed kinship answers, mirroring the DB check constraint (PRD 39). */
-const INVITE_RELATIONS: readonly InviteRelation[] = [
-  "parent",
-  "child",
-  "sibling",
-  "spouse",
-  "other",
-];
-
-/**
- * Send the warm invitation email. Best-effort by design: returns whether it
- * went out so the form can tell the inviter the truth, and never throws.
- *
- * The CTA lands on /login with the address prefilled rather than carrying a
- * magic link of its own. Two reasons: an emailed link would be a second,
- * competing sign-in email next to the existing "Email Magic Link" button, and
- * links in forwarded email age badly. Prefilling gets the same result (the one
- * address that works, already typed) without either problem.
- */
-async function sendInvitationEmail({
-  supabase,
-  inviterId,
-  invitedEmail,
-  isGuest,
-  grantPropertyId,
-}: {
-  supabase: AdminCheckedClient;
-  inviterId: string;
-  invitedEmail: string;
-  isGuest: boolean;
-  grantPropertyId: string | null;
-}): Promise<boolean> {
-  try {
-    const { data: inviter } = await supabase
-      .from("profiles")
-      .select("full_name")
-      .eq("id", inviterId)
-      .single();
-
-    let propertyName: string | null = null;
-    if (isGuest && grantPropertyId) {
-      const { data: property } = await supabase
-        .from("properties")
-        .select("name")
-        .eq("id", grantPropertyId)
-        .single();
-      propertyName = (property?.name as string | null) ?? null;
-    }
-
-    const origin = getOrigin(await headers());
-    const rendered = invitationEmail({
-      invitedEmail,
-      inviterName: (inviter?.full_name as string | null)?.trim() || "",
-      acceptUrl: `${origin}/login?email=${encodeURIComponent(invitedEmail)}`,
-      isGuest,
-      propertyName,
-    });
-
-    const result = await sendEmail({
-      to: [invitedEmail],
-      subject: rendered.subject,
-      html: rendered.html,
-      text: rendered.text,
-    });
-    return result.ok;
-  } catch (err) {
-    console.error(
-      `[invite] could not send invitation email: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return false;
-  }
-}
-
 export async function createInvitation(
   _prev: InvitationActionState,
   formData: FormData,
 ): Promise<InvitationActionState> {
   try {
     const { supabase, userId } = await requireMember();
-    const email = readText(formData, "email")?.toLowerCase() ?? null;
+    const email = readText(formData, "email")?.toLowerCase() ?? "";
     const role = readText(formData, "role");
-    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      return { status: "error", message: "Please enter a valid email." };
-    }
-    if (!role || !["admin", "member", "guest"].includes(role)) {
-      return { status: "error", message: "Pick a role." };
-    }
+    const isGuest = role === "guest";
+    const grantPropertyId = isGuest
+      ? readText(formData, "grant_property_id")
+      : null;
 
-    // Only an admin may invite a new admin (mirrors the invitations RLS check).
-    if (role === "admin") {
-      const { data: adminCheck } = await supabase.rpc("is_admin");
-      if (adminCheck !== true) {
-        return {
-          status: "error",
-          message: "Only an admin can invite a new admin.",
-        };
-      }
-      // Also mirrors the RLS check: an admin invitation needs a strong session.
-      if (!(await isStrongSession())) {
-        return {
-          status: "error",
-          message:
-            "Inviting an administrator needs a check that it's really you. Confirm below, then create the invitation again.",
-          needsStrong: true,
-        };
-      }
-    }
+    const origin = getOrigin(await headers());
 
-    // Guest invites must carry the property to grant on accept (PRD 15). The
-    // grant is materialized by handle_new_user() on first sign-in.
-    const grantPropertyId = readText(formData, "grant_property_id");
-    if (role === "guest" && !grantPropertyId) {
+    // Who may invite whom is change_invitation()'s to say. A guest invitation
+    // carries the property, and optionally the stay, that handle_new_user()
+    // grants on first sign-in (PRD 15). The kinship is a hint for the invitee's
+    // tree step (PRD 39), kept only for members and admins.
+    const saved = await saveChange(
+      supabase,
+      "invite_member",
+      {
+        email,
+        role,
+        property_id: grantPropertyId,
+        booking_id: isGuest ? readText(formData, "booking_id") : null,
+        relation: readText(formData, "relation_to_inviter"),
+        relation_note: readText(formData, "relation_note"),
+      },
+      "Couldn't create the invitation. Please try again.",
+    );
+    if (!saved.ok) {
       return {
         status: "error",
-        message: "Pick a property to grant the guest access to.",
+        message: saved.message,
+        ...(saved.needs_strong ? { needsStrong: true } : {}),
       };
-    }
-
-    // Optional kinship (PRD 39) — a hint for the invitee's tree step, never an
-    // edge. Guests are excluded by design: they aren't family and never see the
-    // tree step, so storing a relationship for them would be meaningless.
-    const relationRaw = readText(formData, "relation_to_inviter");
-    const relationToInviter =
-      role !== "guest" &&
-      relationRaw &&
-      INVITE_RELATIONS.includes(relationRaw as InviteRelation)
-        ? (relationRaw as InviteRelation)
-        : null;
-    const relationNote =
-      role !== "guest" ? readText(formData, "relation_note") : null;
-
-    // 30-day expiry default.
-    const expiresAt = new Date(
-      Date.now() + 30 * 24 * 60 * 60 * 1000,
-    ).toISOString();
-
-    const { error } = await supabase.from("invitations").insert({
-      email,
-      role,
-      invited_by: userId,
-      status: "pending",
-      token: randomUUID(),
-      expires_at: expiresAt,
-      grant_property_id: role === "guest" ? grantPropertyId : null,
-      grant_booking_id:
-        role === "guest" ? readText(formData, "booking_id") : null,
-      relation_to_inviter: relationToInviter,
-      relation_note: relationNote,
-    });
-    if (error) {
-      // Surface the unique-pending-per-email collision nicely.
-      if (/duplicate key/i.test(error.message)) {
-        return {
-          status: "error",
-          message: `There is already a pending invitation for ${email}.`,
-        };
-      }
-      return { status: "error", message: error.message };
     }
 
     // The invitation now actually invites (PRD 39). Best-effort, exactly like
@@ -444,8 +320,9 @@ export async function createInvitation(
       supabase,
       inviterId: userId,
       invitedEmail: email,
-      isGuest: role === "guest",
-      grantPropertyId: role === "guest" ? grantPropertyId : null,
+      isGuest,
+      grantPropertyId,
+      origin,
     });
 
     revalidatePath("/admin");
@@ -561,8 +438,8 @@ export async function setPropertyStatus(
   propertyId: string,
   status: "active" | "maintenance" | "inactive",
 ) {
-  // Site admin OR property admin can flip status. We don't go through
-  // requireAdmin() because property admins aren't site admins.
+  // Site admin OR property admin: change_property_status() checks, and leaves
+  // the history entry.
   const supabase = await createClient();
   const {
     data: { user },
@@ -570,23 +447,13 @@ export async function setPropertyStatus(
   } = await supabase.auth.getUser();
   if (authError || !user) throw new Error("Not signed in");
 
-  const { data: siteAdmin } = await supabase.rpc("is_admin");
-  let allowed = siteAdmin === true;
-  if (!allowed) {
-    const { data: propAdmin } = await supabase.rpc("is_property_admin", {
-      p_property_id: propertyId,
-    });
-    allowed = propAdmin === true;
-  }
-  if (!allowed) {
-    throw new Error("Not authorized to change this property's status");
-  }
-
-  const { error } = await supabase
-    .from("properties")
-    .update({ status })
-    .eq("id", propertyId);
-  if (error) throw new Error(error.message);
+  const saved = await saveChange(
+    supabase,
+    "set_property_status",
+    { property_id: propertyId, status },
+    "Please try again.",
+  );
+  if (!saved.ok) throw new Error(saved.message);
   revalidatePath("/admin");
   revalidatePath("/properties");
 }

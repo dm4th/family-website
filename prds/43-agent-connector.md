@@ -1,7 +1,7 @@
 # 43 — Family Agent Connector (MCP)
 
 **Phase**: 3 · **Depends on**: nothing to build for slices 1–3. Slice 4 needs [42](42-personal-finance-vault.md) slices 1–3; slice 5 needs [40](40-trust-document-vault.md) slices 4–5; the opt-ins need [44](44-strong-sign-in.md). **Owner actions before slice 1a:** enable Supabase's OAuth 2.1 server (dashboard); later, apply to Meta's developer-connector program.
-**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. **Slice 2b built 2026-12-27 (PR #84)**: property edits, reminders and feedback. **Slice 2c built 2026-12-27 (PR #85)**: agents change things only through the connector. Slices 3 to 5 are still to build; see Implementation.
+**Status**: 🟢 **ready to build: signed off by Dan (PR #63 merged 2026-11-28).** Follow the master plan's Build sequence for slice order (Dad's request 2026-11-17 "work with Muse on the website"; scoped by Dan 2026-11-27). **Slice 1a built 2026-12-13 (PR #73)**: plumbing, `whoami`, consent page, Connected Agents. It's live on prod, and Claude and Muse have both connected. **Slice 1b built 2026-12-25 (PR #81)**: the read tools, the guest's stay, and Disconnect everywhere. **Slice 1c built 2026-12-25 (PR #82)**: which stay a guest is on. **Slice 2a built 2026-12-26 (PR #83)**: booking tools. **Slice 2b built 2026-12-27 (PR #84)**: property edits, reminders and feedback. **Slice 2c built 2026-12-27 (PR #85)**: agents change things only through the connector. **Slice 3 built 2026-12-27 (PR #86)**: site-admin tools. Slices 4 and 5 are still to build; see Implementation.
 **Parallel-safe with**: most PRDs. It adds a new route (`/api/mcp`), an OAuth consent page, an audit table and one guest-booking RLS change.
 
 ---
@@ -73,7 +73,10 @@ Every tool is annotated with `readOnlyHint` / `destructiveHint`. **Every tool th
 | **Properties** | `list_properties`, `get_property` (how-to, guidelines, key info, contacts, **video summaries, steps and timing tags** from 41), `search_how_to` | members: all properties. **Guests: properties they have a `property_guests` grant for.** Grants come from a stay or an upcoming reservation and persist, which matches "ever stayed or upcoming". |
 | **Calendar** | `get_calendar`, `get_availability`, `request_booking`, `cancel_my_booking` | members. **Guests: `get_calendar` returns only bookings they're on** (see the RLS change). Guests can't request bookings, the same as on the site. |
 | **Admin: bookings** | `list_pending_requests`, `approve_booking`, `decline_booking` (with a note) | **property admins and site admins** (`canManageProperty()`), the same people who approve on the site. Dad's agent can review and approve. |
-| **Admin: site** *(slice 3)* | `list_members`, `list_feedback`, `invite_member`, inviting a guest to a stay, setting a property's status (each change two-step). **Changing roles, deactivating people and resetting sign-ins stay on the site only.** | site admins |
+| **Admin: site** | `list_members`, `list_feedback` | site admins |
+| **Invitations** | `invite_member`, `invite_guest` (to one property, optionally naming their stay) | members and admins, as on the site. **Never an administrator's invitation**: that stays on the site, with a strong session. Guests: none |
+| **A property's status** | `set_property_status` (active, maintenance, retired) | that property's admins and site admins |
+| *On the site only* | Changing roles, turning accounts off or on, resetting sign-ins | no tool |
 | **Family history** | `search_directory`, `get_person`, `search_family_history` (stories, timeline, tree) | members. **Guests: none**, because the site closes the directory, tree, stories and timeline to guests |
 | **Property edits** | `add_property_how_to`, `update_property_how_to`, `add_property_contact`, `update_property_contact`, `add_reminder` | members and admins, attributed "via <agent>". Guests: none |
 | **Feedback** | `submit_feedback` | members and admins |
@@ -369,7 +372,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - They follow the pattern set in slice 2a: preview, then the same call with the confirmation; the change, its history entry and the log row in one transaction; "via <agent>" in history; a repeat changes nothing and sends nothing.
 - **No tool deletes anything, or replaces or clears a whole field.** That's enforced in the database: an agent's token can't write any table directly (slice 2c), only through `agent_change()`. Browser sessions aren't affected.
 - **One set of rules for pages and tools.** Adding and editing a contact, adding a reminder and sending feedback run the same database function from the page (`save_change()`) and from an agent (`agent_change()`).
-- **Migration** [20261228000001_agent_property_edits.sql](../supabase/migrations/20261228000001_agent_property_edits.sql). Not applied to prod yet.
+- **Migration** [20261228000001_agent_property_edits.sql](../supabase/migrations/20261228000001_agent_property_edits.sql), on prod since 2026-12-27.
 
 **How sections work**
 - A section is a heading and the text under it, up to the next heading of any size. A smaller heading inside it is its own section, and keeps its text.
@@ -406,7 +409,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 **The rule:** an agent's token (one carrying `client_id`) reads what its person can, and changes things on the site only through the connector's own functions. Browser sessions are unaffected.
 
 **What shipped**
-- **Migration** [20261227000003_agent_writes_through_connector.sql](../supabase/migrations/20261227000003_agent_writes_through_connector.sql). Not applied to prod yet.
+- **Migration** [20261227000003_agent_writes_through_connector.sql](../supabase/migrations/20261227000003_agent_writes_through_connector.sql), on prod since 2026-12-27.
   - Restrictive insert, update and delete policies on the 23 tables that take a person's changes and didn't have the rule yet, following slice 2a's pattern.
   - The same on files, in every bucket.
   - `revoke_user_sessions()` and `redeem_recovery_code()` answer a person's own sign-in only.
@@ -436,6 +439,54 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Open follow-ups**
 - Not tried against a real Supabase Storage or Auth: the local checks cover the policies those services apply.
+
+### Slice 3 (PR #86, built 2026-12-27): site-admin tools
+
+**What shipped**
+
+| Tool | What it does | Who | On the site |
+|---|---|---|---|
+| `list_members` | everyone with an account: name, role, branch, on or turned off, and what's unfinished in their setup | site admins | the Admin page |
+| `list_feedback` | the feedback queue, each note quoted with who wrote it | site admins | Admin → Feedback |
+| `invite_member` | invites a family member by email | members and admins | `/invite` and `/admin` |
+| `invite_guest` | gives someone access to one property, optionally naming their stay | members and admins | the property page's Add a Guest form |
+| `set_property_status` | active, maintenance or retired | that property's admins and site admins | the Admin page's status menu |
+
+- **Who can use each matches the site** (Dan, 2026-12-27). Guests get none of them.
+- **The three changes follow the pattern set in slice 2a**, through `agent_change()`: preview, confirmation, then the change, its history entry and its log row in one transaction.
+- **One set of rules for pages and tools.** `/invite`, `/admin`, the property page and the agent all run `change_invitation()` and `change_property_status()`: the pages through `save_change()`, an agent through `agent_change()`.
+- **Migration** [20261229000001_agent_admin_tools.sql](../supabase/migrations/20261229000001_agent_admin_tools.sql), on prod since 2026-12-28. It adds functions only: no table, column or policy changes.
+- **Key files:** [tools/admin.ts](../src/lib/mcp/tools/admin.ts), [admin-data.ts](../src/lib/admin-data.ts) (the roster and feedback reads the Admin pages share), [invitations.ts](../src/lib/invitations.ts) (the invitation email).
+
+**Inviting**
+- **An agent can't invite an administrator** (Dan, 2026-12-27). The database refuses it for any agent's token, whatever the request says, and the tool has no role to give.
+- **A guest who already has an account gets access at once; anyone else gets an invitation.** The preview says which, who gets access to what, for how long, and who is emailed. Access given at once sends no email, as on the site, and the preview says to tell them.
+- "Has an account" goes by the address the person signs in with, for the page and the agent alike.
+- **A stay has to be at the same property**, on every path. For an agent it also has to be current or upcoming.
+- **An agent is refused, with the reason, when the person is already a member, already on that property's guest list, already invited, or has their account turned off.** Changing an account that exists is done on the site.
+- **An invited guest gets the site's invitation email from an agent.** The property page still sends its sign-in link.
+- Emails go out once, after the change, claimed with `agent_claim_emails()`. If one didn't send, the agent is told the invitation stands and how to send it from the site.
+- **An invitation's token is never in an answer**, in the history or in what's kept for a repeat.
+
+**A property's status**
+- The preview says what the new status means for bookings, counts current and upcoming stays and waiting requests, and lists the first 20. No booking changes and no one is emailed.
+- If a stay is booked, approved or cancelled there before the confirmation, the agent has to preview again.
+
+**Decisions made during build**
+- **`list_members` has no email or phone**, following Dan's decision of 2026-12-25 that contact details stay on the site. It links to the Admin page.
+- **Invitations, guest access and the Admin page's status menu now leave a history entry**, from the site too. Members can read the history, so an entry names the role and property, never an email address.
+- **Invitations to one address take turns**, page and agent alike. A status change takes the lock a booking request takes, so none slips in under the old status.
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint` and `next build` pass.
+- **Admin run** (`admin.mjs`): 203 checks, all pass. The same change through a tool and through the site's own action leaves the same rows, history and emails, for a member, a property admin and a site admin. Two previews confirmed at the same moment, by one person or two, make one change.
+- **Database suite** (`supabase/tests/prd43-s3.sql`): 192 checks, all pass.
+- **One plain `parity.sh`** passes from start to finish: parity (241), bookings (223), edits (200), admin (203) and writes (81). Open forms (14) and end-to-end (22) pass.
+- **Slice 2c's suite** passes (187), with the new changes on its lists. What each person's browser can do, 1,744 attempts, is identical before and after the migration.
+- The other suites in `supabase/tests` give the same results with and without the migration, and slice 1a's two pass.
+- **Claude Security scan** of this branch's changes ran on 2026-12-28 (medium effort, all 30 changed files): no findings.
+
+**Rollout:** apply the migration, **then** deploy. The live app keeps working in between: `main`'s build was run on the new schema, and its runs passed (222, 223, 200 and 69), as did inviting a member and a guest, letting a guest in, and setting a status. The new app needs the migration first, or no one can be invited and the Admin page's status menu won't save.
 
 ## Open follow-ups
 

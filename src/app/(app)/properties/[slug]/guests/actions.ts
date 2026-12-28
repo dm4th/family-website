@@ -1,8 +1,8 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
+import { saveChange } from "@/lib/property-changes";
 import { createClient } from "@/lib/supabase/server";
 
 // ============================================================================
@@ -56,7 +56,7 @@ export type GrantGuestState =
 
 /**
  * Grant a guest read access to one property by email.
- *  - If a profile already exists for that email → create the property_guests
+ *  - If someone already signs in with that email → create the property_guests
  *    row immediately (no re-invite).
  *  - Otherwise → create a guest invitation carrying this property and email a
  *    magic link; handle_new_user() materializes the grant on first sign-in.
@@ -68,66 +68,27 @@ export async function grantGuestAccess(
   formData: FormData,
 ): Promise<GrantGuestState> {
   try {
-    const { supabase, userId } = await requireMember();
+    const { supabase } = await requireMember();
 
     const raw = formData.get("email");
     const email =
       typeof raw === "string" ? raw.trim().toLowerCase() : "";
-    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      return { status: "error", message: "Please enter a valid email." };
-    }
-
-    const bookingId = readStay(formData.get("booking_id"));
-
-    // Does this email already have a profile?
-    const { data: existing } = await supabase
-      .from("profiles")
-      .select("id")
-      .eq("email", email)
-      .maybeSingle();
-
-    if (existing?.id) {
-      const { error } = await supabase.from("property_guests").insert({
+    // Who may, whether they're let in at once or invited, and whether the stay
+    // is at this property: change_invitation().
+    const saved = await saveChange(
+      supabase,
+      "invite_guest",
+      {
+        email,
         property_id: propertyId,
-        profile_id: existing.id,
-        granted_by: userId,
-        booking_id: bookingId,
-      });
-      if (error) {
-        if (/duplicate key/i.test(error.message)) {
-          return {
-            status: "error",
-            message: `${email} already has access to this property. To link them to a stay, use the button beside their name.`,
-          };
-        }
-        return { status: "error", message: error.message };
-      }
+        booking_id: readStay(formData.get("booking_id")),
+      },
+      "Couldn't add the guest. Please try again.",
+    );
+    if (!saved.ok) return { status: "error", message: saved.message };
+    if (saved.gives === "access") {
       revalidatePath(`/properties/${slug}`);
       return { status: "granted", email };
-    }
-
-    // No profile yet → guest invitation carrying the property grant.
-    const expiresAt = new Date(
-      Date.now() + 30 * 24 * 60 * 60 * 1000,
-    ).toISOString();
-    const { error: invErr } = await supabase.from("invitations").insert({
-      email,
-      role: "guest",
-      invited_by: userId,
-      status: "pending",
-      token: randomUUID(),
-      expires_at: expiresAt,
-      grant_property_id: propertyId,
-      grant_booking_id: bookingId,
-    });
-    if (invErr) {
-      if (/duplicate key/i.test(invErr.message)) {
-        return {
-          status: "error",
-          message: `There is already a pending invitation for ${email}.`,
-        };
-      }
-      return { status: "error", message: invErr.message };
     }
 
     // Best-effort magic link — they can also just sign in normally.

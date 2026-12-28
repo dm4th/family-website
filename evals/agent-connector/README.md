@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Six suites, all run locally. None touches prod, and none can send real email:
+Seven suites, all run locally. None touches prod, and none can send real email:
 the site is given a dummy Resend key and a local address, where the emails are
 caught and compared.
 
@@ -57,7 +57,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-three member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -80,7 +80,8 @@ PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
   evals/agent-connector/parity.sh
 ```
 
-Expect `ALL PASSED` (222 checks), in under a minute. `SKIP_BUILD=1` reuses the
+Expect `ALL PASSED` (241 checks). A plain run goes on through the bookings,
+edits, admin and writes suites below, in about three minutes with the build. `SKIP_BUILD=1` reuses the
 last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
 
 Slice 1b's database rules have their own suite:
@@ -140,7 +141,7 @@ supabase/tests/scratch-db.sh s2c
 psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
 ```
 
-Expect 0 failed (172 checks). **Run it with every migration that adds a table,
+Expect 0 failed (187 checks). **Run it with every migration that adds a table,
 a view, a bucket or a function.** It exits non-zero, and names the gap, when an
 agent's token could change something outside its short list of exceptions. The
 top of the file says what to add.
@@ -156,4 +157,15 @@ diff before.txt after.txt
 
 `parity.sh` ends with `writes.mjs`: the same rule through the database's own API
 and the built site, where an agent's token as a session cookie is signed out.
-Expect `ALL PASSED` (69 checks).
+Expect `ALL PASSED` (81 checks).
+
+## 7. Invitations, guest access and a property's status (slice 3)
+
+`admin.mjs` runs after edits in `parity.sh`, on the same stack, and expects
+`ALL PASSED` (203 checks). `SUITES="admin"` runs it alone. Supabase's sign-in
+email lands in the same local outbox. The database half (192 checks):
+
+```bash
+supabase/tests/scratch-db.sh s3
+psql -d s3 -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s3.sql
+```

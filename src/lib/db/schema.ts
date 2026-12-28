@@ -642,7 +642,8 @@ export type RevisionEntity =
   | "person"
   | "relationship"
   | "event"
-  | "story";
+  | "story"
+  | "invitation";
 
 export const revisions = pgTable(
   "revisions",

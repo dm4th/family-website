@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { MembersSection } from "./members-section";
 import { InvitationsSection } from "./invitations-section";
 import { PropertiesSection } from "./properties-section";
+import { fetchRoster, fetchTreeProfileIds } from "@/lib/admin-data";
 import { fetchPendingBookings, fetchStayOptions } from "@/lib/calendar";
 import { formatStayRange } from "@/lib/dates";
 
@@ -25,20 +26,11 @@ export default async function AdminPage() {
     notFound();
   }
 
-  const { data: members } = await supabase
-    .from("profiles")
-    .select(
-      "id, full_name, email, role, family_branch, generation, deactivated_at, onboarded_at",
-    )
-    .order("deactivated_at", { ascending: true, nullsFirst: true })
-    .order("full_name", { ascending: true });
+  const { data: members } = await fetchRoster(supabase);
 
   // Who has actually made it into the family tree (PRD 39). One small query
   // over a table of a few dozen rows, joined in memory.
-  const { data: treePeople } = await supabase
-    .from("people")
-    .select("profile_id")
-    .not("profile_id", "is", null);
+  const { data: treePeople } = await fetchTreeProfileIds(supabase);
   const inTree = new Set(
     (treePeople ?? []).map((p) => p.profile_id as string),
   );

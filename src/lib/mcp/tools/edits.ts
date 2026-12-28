@@ -11,75 +11,21 @@ import { refreshPropertyPages, refreshReminderPages } from "@/lib/property-chang
 import { RECURRENCE_LABELS, parseYmd, type ReminderRecurrence } from "@/lib/reminders";
 import {
   defineTool,
-  LoggedAnswer,
   ToolRefusal,
   type AgentContext,
-  type ToolData,
 } from "../registry";
 import {
   CHANGES_SOMETHING,
+  FAMILY,
   TWO_STEP,
-  callTwoStep,
   claimEmails,
   confirmToken,
   quoted,
+  runChange,
 } from "../two-step";
-import { propertyRef, resolveProperty } from "./shared";
+import { onProperty, propertyRef, resolveProperty, type PropertyRef } from "./shared";
 
 const MEMBERS = ["member", "admin"] as const;
-const FAMILY = "family members";
-
-/**
- * Preview or confirm one change. `preview` says what would happen; `after`
- * runs once it has, and adds to the answer.
- */
-async function run<T extends { words: unknown }>(
-  ctx: AgentContext,
-  tool: string,
-  args: Record<string, unknown>,
-  token: string | undefined,
-  preview: (plan: T) => ToolData,
-  // A repeated call's answer has no `words`: what people wrote isn't kept.
-  after: (done: Omit<T, "words">) => ToolData | Promise<ToolData>,
-): Promise<LoggedAnswer> {
-  const answer = await callTwoStep<T>(ctx, "agent_change", tool, args, token);
-  if (answer.outcome === "refused") {
-    return new LoggedAnswer(
-      {
-        error: "refused",
-        message: answer.message,
-        ...(answer.sections?.length
-          ? { sections_there: { written_by: FAMILY, names: answer.sections } }
-          : {}),
-      },
-      true,
-    );
-  }
-  if (answer.outcome === "preview") {
-    return new LoggedAnswer({
-      outcome: "preview",
-      nothing_changed_yet: true,
-      ...preview(answer),
-      confirm_token: answer.confirm_token,
-      confirm_token_expires_at: answer.expires_at,
-    });
-  }
-  return new LoggedAnswer({
-    outcome: "done",
-    // This call changed nothing: an earlier one with this token already had.
-    already_done: answer.outcome === "repeat",
-    ...(await after(answer)),
-  });
-}
-
-type PropertyRef = { id: string; slug: string; name: string };
-
-function onProperty(ctx: AgentContext, p: PropertyRef, page = ""): ToolData {
-  return {
-    property: { slug: p.slug, name: p.name },
-    page_url: `${ctx.origin}/properties/${p.slug}${page}`,
-  };
-}
 
 const EVERYONE_THERE =
   "Everyone who can see the property's page, guests included.";
@@ -99,7 +45,7 @@ function howTo(
   propertyId: string,
   args: { field: string; section: string; text: string; confirm_token?: string },
 ) {
-  return run<HowToChange>(
+  return runChange<HowToChange>(
     ctx,
     tool,
     {
@@ -212,7 +158,7 @@ function contact(
   args: Record<string, unknown>,
   token: string | undefined,
 ) {
-  return run<ContactChange>(
+  return runChange<ContactChange>(
     ctx,
     tool,
     args,
@@ -316,7 +262,7 @@ export const addReminder = defineTool({
       throw new ToolRefusal("That isn't a real date. Use YYYY-MM-DD.");
     }
     const property = await resolveProperty(ctx, args.property);
-    return run<ReminderChange>(
+    return runChange<ReminderChange>(
       ctx,
       "add_reminder",
       {
@@ -398,7 +344,7 @@ export const submitFeedbackTool = defineTool({
   }),
   annotations: CHANGES_SOMETHING,
   run: ({ confirm_token, ...args }, ctx) =>
-    run<FeedbackChange>(
+    runChange<FeedbackChange>(
       ctx,
       "submit_feedback",
       args,

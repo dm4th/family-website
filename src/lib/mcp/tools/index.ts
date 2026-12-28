@@ -1,9 +1,16 @@
 // Every connector tool, in the order an agent sees them (PRD 43).
 // Slice 1a: whoami. Slice 1b: the read tools. Slice 2a: bookings.
-// Slice 2b: property edits, reminders and feedback.
+// Slice 2b: property edits, reminders and feedback. Slice 3: site-admin tools.
 
 import type { AnyTool } from "../registry";
 import { whoami } from "./account";
+import {
+  inviteGuest,
+  inviteMember,
+  listFeedback,
+  listMembers,
+  setPropertyStatusTool,
+} from "./admin";
 import {
   approveBookingTool,
   cancelMyBooking,
@@ -39,8 +46,13 @@ export const ALL_TOOLS: readonly AnyTool[] = [
   addPropertyContactTool,
   updatePropertyContactTool,
   addReminder,
+  setPropertyStatusTool,
+  inviteGuest,
   searchDirectory,
   getPerson,
   searchFamilyHistory,
   submitFeedbackTool,
+  inviteMember,
+  listMembers,
+  listFeedback,
 ];

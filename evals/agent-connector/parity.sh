@@ -29,4 +29,4 @@ RESEND_API_KEY=re_test RESEND_BASE_URL=http://127.0.0.1:54321/resend RESEND_FROM
 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=http://127.0.0.1:54321/anthropic \
 node "$root/node_modules/next/dist/bin/next" start -p 3043 >/tmp/p43-next.log 2>&1 &
 for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:3043/login && curl -s -o /dev/null http://127.0.0.1:3100/ && break; sleep 0.5; done
-for suite in ${SUITES:-parity bookings edits writes}; do node "$here/$suite.mjs"; done
+for suite in ${SUITES:-parity bookings edits admin writes}; do node "$here/$suite.mjs"; done

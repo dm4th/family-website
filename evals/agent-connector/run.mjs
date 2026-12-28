@@ -65,9 +65,9 @@ check(i.status === 200 && i.json?.result?.serverInfo?.name === "mathieson-family
 const l = await rpc(good, "tools/list", {}, 2);
 const names = l.json?.result?.tools?.map((t) => t.name);
 check(JSON.stringify([...(names ?? [])].sort()) === JSON.stringify([
-  "add_property_contact", "add_property_how_to", "add_reminder", "approve_booking", "cancel_my_booking", "decline_booking", "get_availability", "get_calendar", "get_person", "get_property", "list_pending_requests", "list_properties", "request_booking",
-  "search_directory", "search_family_history", "search_how_to", "submit_feedback", "update_property_contact", "update_property_how_to", "whoami",
-]), "valid: tools/list is exactly the member's twenty tools", l.text.slice(0, 300));
+  "add_property_contact", "add_property_how_to", "add_reminder", "approve_booking", "cancel_my_booking", "decline_booking", "get_availability", "get_calendar", "get_person", "get_property", "invite_guest", "invite_member", "list_pending_requests", "list_properties", "request_booking",
+  "search_directory", "search_family_history", "search_how_to", "set_property_status", "submit_feedback", "update_property_contact", "update_property_how_to", "whoami",
+]), "valid: tools/list is exactly the member's twenty-three tools", l.text.slice(0, 300));
 const w = l.json?.result?.tools?.find((t) => t.name === "whoami");
 check(w?.annotations?.readOnlyHint === true && w?.annotations?.openWorldHint === false, "valid: whoami annotated read-only, closed-world", JSON.stringify(w?.annotations));
 const c = await rpc(good, "tools/call", { name: "whoami", arguments: {} }, 3);
