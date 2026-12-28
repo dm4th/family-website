@@ -1,5 +1,5 @@
-// Contacts, reminders and feedback, from the site and from a member's agent
-// (PRD 43 s2b).
+// Contacts, reminders, feedback, invitations and a property's status, from the
+// site and from a member's agent (PRD 43 s2b, s3).
 //
 // The rules live in one place, the database: who may, what's required, the row
 // and its history entry. A page calls them through save_change(); an agent
@@ -10,9 +10,21 @@ import { revalidatePath } from "next/cache";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type SaveResult =
-  | { ok: true; id: string; words?: { after?: Record<string, string | null> } }
-  // `changed`: the fields someone else changed since `was`.
-  | { ok: false; message: string; changed?: string[] };
+  | {
+      ok: true;
+      id: string;
+      words?: { after?: Record<string, string | null> };
+      /** Inviting a guest: let in at once, or sent an invitation. */
+      gives?: "access" | "invitation";
+    }
+  | {
+      ok: false;
+      message: string;
+      /** The fields someone else changed since `was`. */
+      changed?: string[];
+      /** It needs "Confirm it's you" first (PRD 44). */
+      needs_strong?: boolean;
+    };
 
 /** Make a change as the signed-in browser user. The history comes with it. */
 export async function saveChange(
@@ -21,7 +33,11 @@ export async function saveChange(
     | "add_property_contact"
     | "update_property_contact"
     | "add_reminder"
-    | "submit_feedback",
+    | "submit_feedback"
+    // Every role the invitation form offers, not only members.
+    | "invite_member"
+    | "invite_guest"
+    | "set_property_status",
   args: Record<string, string | null | Record<string, unknown>>,
   failed: string,
 ): Promise<SaveResult> {

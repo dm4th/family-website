@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { ConfirmIdentity } from "@/components/auth/confirm-identity";
 import { ConfirmButton } from "@/components/confirm-button";
 import { FormStatus } from "@/components/form-status";
+import { onboardingGap } from "@/lib/admin-data";
 import { generationShort } from "@/lib/generations";
 import {
   changeMemberRole,
@@ -44,20 +45,6 @@ function strongSignInSummary(row: MemberRow): string | null {
   if (n > 0) parts.push(`${n} ${n === 1 ? "passkey" : "passkeys"}`);
   if (row.has_authenticator) parts.push("Authenticator app");
   return parts.length ? parts.join(" · ") : null;
-}
-
-/**
- * What's still unfinished about a member's own setup (PRD 39). Surfaced on the
- * roster because the failure mode is invisible otherwise: the member we lost
- * looked like an ordinary row with a blank name for weeks. Guests are exempt —
- * they have no tree to be in.
- */
-function onboardingGap(row: MemberRow): string | null {
-  if (row.role === "guest") return null;
-  if (!row.full_name?.trim() || !row.family_branch) return "No name yet";
-  if (row.generation == null) return "No generation";
-  if (row.in_tree === false) return "Not in the tree";
-  return null;
 }
 
 /**

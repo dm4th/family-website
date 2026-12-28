@@ -38,7 +38,7 @@ insert into exceptions values
   ('table', 'public.agent_tool_calls', 'insert', 'its own activity log: one row per call, for itself only'),
   ('function', 'agent_booking', null, 'the connector: booking changes, with a preview and a confirmation'),
   ('function', 'agent_claim_emails', null, 'the connector: marks a confirmed change''s emails as taken on, once'),
-  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders and feedback, with a preview and a confirmation');
+  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders, feedback, invitations, guest access and a property''s status, with a preview and a confirmation');
 
 -- Every other function a signed-in person may call that isn't read-only, with a
 -- call an agent's token has to be refused. `reads` marks the ones that change
@@ -53,6 +53,9 @@ insert into calls values
   ('reset_my_calendar_token', 'public.reset_my_calendar_token()'),
   ('save_booking', format('public.save_booking(''request'', jsonb_build_object(''property_id'', %L::text, ''start_date'', current_date + 60, ''end_date'', current_date + 61))', pg_temp.id('2', 1))),
   ('save_change', 'public.save_change(''submit_feedback'', jsonb_build_object(''message'', ''Hello'', ''category'', ''idea''))'),
+  ('save_change', 'public.save_change(''invite_member'', jsonb_build_object(''email'', ''p43-zed@test.local'', ''role'', ''member''))'),
+  ('save_change', format('public.save_change(''invite_guest'', jsonb_build_object(''email'', ''p43-4@test.local'', ''property_id'', %L::text))', pg_temp.id('2', 1))),
+  ('save_change', format('public.save_change(''set_property_status'', jsonb_build_object(''property_id'', %L::text, ''status'', ''maintenance''))', pg_temp.id('2', 1))),
   ('place_self_in_tree', 'public.place_self_in_tree(null, ''New Person'', null, null, null, null, null)'),
   ('register_personal_finance_device', 'public.register_personal_finance_device(repeat(''n'', 50))'),
   ('claim_personal_finance_device_notice', 'public.claim_personal_finance_device_notice(repeat(''d'', 50))'),
@@ -322,10 +325,10 @@ begin
     when others then perform pg_temp.off(); return sqlstate;
   end;
 end $$;
-insert into tried (who, kind, name, cmd, got)
-select h.who, k.kind, c.name, 'call', pg_temp.attempt_call(h.n, k.kind, c.call)
+insert into tried (who, kind, name, cmd, variant, got)
+select h.who, k.kind, c.name, 'call', substring(c.call from '^public\.\w+\((''\w+'')'), pg_temp.attempt_call(h.n, k.kind, c.call)
   from persons h cross join (values ('browser'), ('agent')) k (kind) cross join calls c
- order by h.n, k.kind, c.name;
+ order by h.n, k.kind, c.name, c.call;
 
 -- An agent: every attempt refused. Adding is an error; changing or deleting
 -- finds no rows. A signed-in person who could never do it gets the same.
@@ -341,9 +344,9 @@ select pg_temp.t(format('%s''s agent: all %s attempts on tables and files change
  where kind = 'agent' and cmd <> 'call'
    and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd)
  group by who order by who;
-select pg_temp.t(format('%s''s agent: %s() %s', who, t.name, case when c.reads then 'only reads' else 'is refused' end),
+select pg_temp.t(format('%s''s agent: %s(%s) %s', who, t.name, t.variant, case when c.reads then 'only reads' else 'is refused' end),
     case when c.reads then t.got = 'unchanged' else t.got in ('42501', 'unchanged') end)
-  from tried t join calls c on c.name = t.name where t.kind = 'agent' and t.cmd = 'call' order by t.n;
+  from tried t join (select distinct name, reads from calls) c on c.name = t.name where t.kind = 'agent' and t.cmd = 'call' order by t.n;
 
 -- And the attempts were real: a browser gets through where it should.
 select pg_temp.t(format('%s: someone''s browser can %s', name, cmd), bool_or(
@@ -355,8 +358,8 @@ select pg_temp.t(format('%s: someone''s browser can %s', name, cmd), bool_or(
                   and p.polcmd in (case t.cmd when 'insert' then 'a'::"char" when 'update' then 'w' else 'd' end, '*'))
    and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd)
  group by name, cmd order by name, cmd;
-select pg_temp.t(format('%s(): someone''s browser gets through', name), bool_or(got not in ('42501')))
-  from tried where kind = 'browser' and cmd = 'call' group by name order by name;
+select pg_temp.t(format('%s(%s): someone''s browser gets through', name, variant), bool_or(got not in ('42501')))
+  from tried where kind = 'browser' and cmd = 'call' group by name, variant order by name, variant;
 
 \if :browser_only
 select concat_ws(' | ', who, name, cmd, row_no, variant, got) from tried where kind = 'browser' order by n;

@@ -40,7 +40,12 @@ const CALLS = {
   my_calendar_token: {},
   reset_my_calendar_token: {},
   save_booking: { p_action: "cancel", p_args: { booking_id: id(3, 1) } },
-  save_change: { p_tool: "submit_feedback", p_args: { message: "Hello", category: "idea" } },
+  save_change: [
+    { p_tool: "submit_feedback", p_args: { message: "Hello", category: "idea" } },
+    { p_tool: "invite_member", p_args: { email: "p43-zed@test.local", role: "member" } },
+    { p_tool: "invite_guest", p_args: { email: "p43-4@test.local", property_id: id(2, 1) } },
+    { p_tool: "set_property_status", p_args: { property_id: id(2, 1), status: "maintenance" } },
+  ],
   place_self_in_tree: { p_claim_person_id: null, p_display_name: "New", p_family_branch: null, p_parent_ids: null, p_parent_names: null, p_spouse_id: null, p_spouse_name: null },
 };
 
@@ -63,10 +68,10 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     if (gone.status !== 403 && !(gone.status === 204 && gone.rows === "0")) through.push([name, "delete", gone]);
   }
   check(through.length === 0, `${who}'s agent: adds, changes and deletes nothing in ${TABLES.length} tables`, through);
-  for (const [fn, args] of Object.entries(CALLS)) {
+  for (const [fn, args] of Object.entries(CALLS).flatMap(([f, a]) => [a].flat().map((x) => [f, x]))) {
     const r = await api(token, "POST", `rpc/${fn}`, args);
     // The member is on the tree already, so for them it does nothing.
-    check(r.status === 403 || (fn === "place_self_in_tree" && n === 1 && r.status === 200), `${who}'s agent: ${fn}() is refused`, r);
+    check(r.status === 403 || (fn === "place_self_in_tree" && n === 1 && r.status === 200), `${who}'s agent: ${fn}(${args.p_tool ?? ""}) is refused`, r);
   }
 }
 check(world() === before, "and nothing in the database is different");

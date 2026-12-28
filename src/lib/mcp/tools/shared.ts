@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 
-import type { AgentContext } from "../registry";
+import type { AgentContext, ToolData } from "../registry";
 import { ToolRefusal } from "../registry";
 import { fetchProperties } from "@/lib/properties";
 
@@ -40,6 +40,16 @@ export async function resolveProperty(
     );
   }
   return match;
+}
+
+/** A property as a change's answer names it. */
+export type PropertyRef = { id: string; slug: string; name: string };
+
+export function onProperty(ctx: AgentContext, p: PropertyRef, page = ""): ToolData {
+  return {
+    property: { slug: p.slug, name: p.name },
+    page_url: `${ctx.origin}/properties/${p.slug}${page}`,
+  };
 }
 
 export const propertyRef = z

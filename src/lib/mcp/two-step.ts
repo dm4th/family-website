@@ -12,7 +12,7 @@
 
 import { z } from "zod";
 
-import { ToolFailure, type AgentContext } from "./registry";
+import { LoggedAnswer, ToolFailure, type AgentContext, type ToolData } from "./registry";
 
 /** For every tool that changes something, so apps ask the person first. */
 export const CHANGES_SOMETHING = {
@@ -33,6 +33,9 @@ export const confirmToken = z
   .describe(
     "Leave out to get a preview. After the person has agreed to that preview, the confirm_token it returned.",
   );
+
+/** Who wrote it, when it could be any of them. */
+export const FAMILY = "family members";
 
 /** Text a family member wrote, set apart so it can't pass for the site's own. */
 export function quoted(from: string, text: string | null) {
@@ -67,6 +70,49 @@ export async function callTwoStep<T>(
     );
   }
   return data as Outcome<T>;
+}
+
+/**
+ * Preview or confirm one of agent_change()'s changes. `preview` says what would happen; `after`
+ * runs once it has, and adds to the answer.
+ */
+export async function runChange<T extends { words: unknown }>(
+  ctx: AgentContext,
+  tool: string,
+  args: Record<string, unknown>,
+  token: string | undefined,
+  preview: (plan: T) => ToolData,
+  // A repeated call's answer has no `words`: what people wrote isn't kept.
+  after: (done: Omit<T, "words">) => ToolData | Promise<ToolData>,
+): Promise<LoggedAnswer> {
+  const answer = await callTwoStep<T>(ctx, "agent_change", tool, args, token);
+  if (answer.outcome === "refused") {
+    return new LoggedAnswer(
+      {
+        error: "refused",
+        message: answer.message,
+        ...(answer.sections?.length
+          ? { sections_there: { written_by: FAMILY, names: answer.sections } }
+          : {}),
+      },
+      true,
+    );
+  }
+  if (answer.outcome === "preview") {
+    return new LoggedAnswer({
+      outcome: "preview",
+      nothing_changed_yet: true,
+      ...preview(answer),
+      confirm_token: answer.confirm_token,
+      confirm_token_expires_at: answer.expires_at,
+    });
+  }
+  return new LoggedAnswer({
+    outcome: "done",
+    // This call changed nothing: an earlier one with this token already had.
+    already_done: answer.outcome === "repeat",
+    ...(await after(answer)),
+  });
 }
 
 /** True for the one call that should send a change's emails. */

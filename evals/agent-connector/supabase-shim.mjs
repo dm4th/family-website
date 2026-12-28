@@ -31,6 +31,16 @@ http
         ? json(200, { id: sub, aud: "authenticated", role: "authenticated", email, app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" })
         : json(401, { msg: "no" });
     }
+    // Supabase's own sign-in email, kept with the rest.
+    if (url.pathname === "/auth/v1/otp" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        outbox.push({ to: [JSON.parse(body).email], subject: "(sign-in link)", back_to: url.searchParams.get("redirect_to") });
+        json(200, {});
+      });
+      return;
+    }
     if (url.pathname.startsWith("/storage/v1/object/sign/")) {
       let body = "";
       req.on("data", (c) => (body += c));
