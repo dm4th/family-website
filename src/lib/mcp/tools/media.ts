@@ -1,0 +1,367 @@
+// Photos through an agent (PRD 47 s1). Two tools, each two-step
+// (../two-step.ts): request_photo_upload reserves a place and gives a link to
+// send the file to; attach_photos checks the files, makes the site's copies and
+// adds them to the property's gallery.
+//
+// The rows, their history and the limits are the database's (reserve_photos(),
+// attach_photos()), and so are the storage paths. Files are moved here with the
+// agent's own token, which reaches only the exact paths of its own reservation.
+//
+// An upload link is a way in for whoever holds it, so one is never logged or
+// stored: a lost one is replaced by repeating the call.
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
+import {
+  DISPLAY,
+  MAX_PHOTO_PIXELS,
+  PhotoError,
+  THUMB,
+  reencodePhoto,
+  sameType,
+  type PhotoProblem,
+  type Rendered,
+  type Rendering,
+} from "@/lib/media/reencode";
+import { MAX_PHOTO_BYTES, PHOTOS_BUCKET } from "@/lib/photo-utils";
+import { refreshPropertyPages } from "@/lib/property-changes";
+import {
+  LoggedAnswer,
+  ToolFailure,
+  ToolRefusal,
+  defineTool,
+  type AgentContext,
+  type ToolData,
+} from "../registry";
+import { CHANGES_SOMETHING, TWO_STEP, confirmToken, quoted, runChange } from "../two-step";
+import { onProperty, propertyRef, resolveProperty, rows, type PropertyRef } from "./shared";
+
+const MEMBERS = ["member", "admin"] as const;
+const STAGING_BUCKET = "photo-staging";
+const MAX_PHOTOS = 5;
+/** Big enough to recognize a photo, small enough to send five. */
+const PREVIEW: Rendering = { maxEdge: 512, quality: 0.7 };
+/** Whose words a file name or a caption are. */
+const SENDER = "this member or their agent";
+
+type Upload = {
+  id: string;
+  file_name: string;
+  content_type: string;
+  byte_size: number;
+  caption: string | null;
+  staged_path: string;
+  display_path: string;
+  thumb_path: string;
+  status: "reserved" | "attached";
+  expires_at: string;
+};
+const UPLOAD_COLUMNS =
+  "id, file_name, content_type, byte_size, caption, staged_path, display_path, thumb_path, status, expires_at";
+
+const expired = (u: Upload) => Date.parse(u.expires_at) <= Date.now();
+const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
+/** This agent's own reservations, in the order asked for. Unknown ids are left out. */
+async function ownUploads(ctx: AgentContext, ids: string[]): Promise<Upload[]> {
+  const found = rows<Upload>(
+    await ctx.supabase
+      .from("agent_photo_uploads")
+      .select(UPLOAD_COLUMNS)
+      .eq("client_id", ctx.identity.clientId)
+      .in("id", ids),
+  );
+  return ids.flatMap((id) => found.find((u) => u.id === id) ?? []);
+}
+
+/** Delete files. Storage's rules refuse any that are in use. Never throws. */
+async function removeFiles(ctx: AgentContext, bucket: string, paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  const { error } = await ctx.supabase.storage.from(bucket).remove(paths);
+  if (error) console.error(`[mcp] files not cleared from ${bucket}`, error.message);
+}
+const copiesOf = (uploads: Upload[]) => uploads.flatMap((u) => [u.display_path, u.thumb_path]);
+
+// ---- Asking for a place
+
+type Reserved = {
+  property: PropertyRef;
+  photos: { upload_id: string | null; expires_at: string | null; content_type: string; byte_size: number }[];
+  words: { photos: { file_name: string; caption: string | null }[] };
+};
+
+/**
+ * What this agent left behind: files from reservations that ran out, or whose
+ * photo is already added. Nothing on the site can do this on a schedule, so each
+ * new request does. Never throws.
+ */
+async function clearLeftovers(ctx: AgentContext): Promise<void> {
+  try {
+    const old = rows<Upload>(
+      await ctx.supabase
+        .from("agent_photo_uploads")
+        .select(UPLOAD_COLUMNS)
+        .eq("client_id", ctx.identity.clientId)
+        .is("cleared_at", null)
+        .or(`status.eq.attached,expires_at.lt.${new Date().toISOString()}`)
+        .order("created_at")
+        .limit(100),
+    );
+    await Promise.all([
+      removeFiles(ctx, STAGING_BUCKET, old.map((u) => u.staged_path)),
+      removeFiles(ctx, PHOTOS_BUCKET, copiesOf(old.filter((u) => u.status === "reserved"))),
+    ]);
+  } catch (err) {
+    console.error("[mcp] leftover photos not cleared", err);
+  }
+}
+
+/** A fresh link for a reservation, or why it doesn't need one. */
+async function uploadLink(ctx: AgentContext, u: Upload): Promise<ToolData> {
+  const about = {
+    upload_id: u.id,
+    file_name: quoted(SENDER, u.file_name),
+    content_type: u.content_type,
+    byte_size: u.byte_size,
+  };
+  if (u.status === "attached") return { ...about, state: "already_added" };
+  if (expired(u)) return { ...about, state: "expired" };
+  const staging = ctx.supabase.storage.from(STAGING_BUCKET);
+  try {
+    if ((await staging.exists(u.staged_path)).data) {
+      return { ...about, state: "already_uploaded", expires_at: u.expires_at };
+    }
+    const { data, error } = await staging.createSignedUploadUrl(u.staged_path);
+    if (error) throw error;
+    return { ...about, state: "waiting_for_file", upload_url: data.signedUrl, expires_at: u.expires_at };
+  } catch (err) {
+    console.error("[mcp] no upload link", err instanceof Error ? err.message : "");
+    return { ...about, state: "no_link", expires_at: u.expires_at };
+  }
+}
+
+const HOW_TO_UPLOAD =
+  "Send each file to its upload_url with an HTTP PUT: the file's exact bytes as the body, and its content_type as the Content-Type header. Nothing else is needed, and no sign-in. Don't convert or resize the file. Each link works once. Keep the links private: whoever has one can use it. Then call attach_photos with the upload_id values, before expires_at.";
+
+export const requestPhotoUpload = defineTool({
+  name: "request_photo_upload",
+  title: "Ask to Add Photos to a Property",
+  description:
+    `Start adding up to ${MAX_PHOTOS} photos to a property's gallery. Returns a link for each one to send the file to; attach_photos then adds them. JPEG, PNG, WebP and HEIC (iPhone) photos, up to 25 MB and 50 megapixels each. The site converts them itself. Up to 30 photos a day for each person. If a link is lost, repeat the confirmed call for a new one. ${TWO_STEP}`,
+  roles: MEMBERS,
+  input: z.object({
+    property: propertyRef,
+    photos: z
+      .array(
+        z.object({
+          file_name: z.string().min(1).max(200).describe("The file's own name, such as IMG_1234.HEIC."),
+          content_type: z
+            .enum(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"])
+            .describe("What kind of file it is."),
+          byte_size: z.number().int().min(1).max(MAX_PHOTO_BYTES).describe("The file's exact size in bytes."),
+          caption: z.string().max(500).optional().describe("A caption to show with the photo, if the person wants one."),
+        }),
+      )
+      .min(1)
+      .max(MAX_PHOTOS),
+    confirm_token: confirmToken,
+  }),
+  annotations: CHANGES_SOMETHING,
+  async run(args, ctx) {
+    const property = await resolveProperty(ctx, args.property);
+    if (args.confirm_token) await clearLeftovers(ctx);
+    return runChange<Reserved>(
+      ctx,
+      "request_photo_upload",
+      {
+        property_id: property.id,
+        photos: args.photos.map((p) => ({ ...p, caption: p.caption ?? null })),
+      },
+      args.confirm_token,
+      (r) => ({
+        will_happen:
+          "The site holds a place for each photo for 30 minutes and gives a link to send its file to. Nothing shows on the site until attach_photos adds it, which has its own preview.",
+        ...onProperty(ctx, r.property),
+        photos: r.photos.map((p, i) => ({
+          file_name: quoted(SENDER, r.words.photos[i].file_name),
+          caption: quoted(SENDER, r.words.photos[i].caption),
+          content_type: p.content_type,
+          size: megabytes(p.byte_size),
+        })),
+      }),
+      async (r) => {
+        const uploads = await ownUploads(ctx, r.photos.map((p) => p.upload_id as string));
+        const photos = await Promise.all(uploads.map((u) => uploadLink(ctx, u)));
+        return {
+          ...onProperty(ctx, r.property),
+          photos,
+          ...(photos.some((p) => p.state === "waiting_for_file") ? { how_to_upload: HOW_TO_UPLOAD } : {}),
+          ...(photos.some((p) => p.state === "no_link")
+            ? { what_to_do: "The site couldn't make every link. Make exactly the same call again to get them." }
+            : {}),
+          ...(photos.some((p) => p.state === "expired")
+            ? { what_to_do_about_expired: "Leave out confirm_token to ask for new places." }
+            : {}),
+        };
+      },
+    );
+  },
+});
+
+// ---- Adding them
+
+type Attaching = {
+  property: PropertyRef;
+  photos: { upload_id: string; expires_at: string }[];
+  becomes_cover: boolean;
+  words: { photos: { file_name: string; caption: string | null }[] };
+};
+type Attached = Omit<Attaching, "photos" | "words"> & {
+  photos: { upload_id: string; photo_id: string }[];
+};
+
+const PROBLEM: Record<PhotoProblem, string> = {
+  not_a_photo: "isn't a JPEG, PNG, WebP or HEIC photo",
+  too_many_bytes: "is over 25 MB",
+  too_many_pixels: `is over ${MAX_PHOTO_PIXELS / 1_000_000} megapixels`,
+  damaged: "couldn't be read. It may be damaged or cut short",
+};
+
+/**
+ * Read and check the uploaded files, one at a time, and make these renderings of
+ * each. Null when one isn't there or isn't the size it should be: the database
+ * says so, and logs it. A file the site can't use is deleted and refused.
+ */
+async function readUploads(
+  ctx: AgentContext,
+  uploads: Upload[],
+  renderings: readonly Rendering[],
+): Promise<Rendered[][] | null> {
+  const staging = ctx.supabase.storage.from(STAGING_BUCKET);
+  const made: Rendered[][] = [];
+  for (const [i, u] of uploads.entries()) {
+    const { data, error } = await staging.download(u.staged_path);
+    if (error || !data) {
+      // False only when it isn't there: any other failure throws.
+      if (!(await staging.exists(u.staged_path)).data) return null;
+      console.error("[mcp] uploaded photo not read", error?.message);
+      throw new ToolFailure("The site couldn't read the uploaded files, and nothing was changed. Try again in a moment.");
+    }
+    if (data.size !== Number(u.byte_size)) return null;
+    try {
+      const photo = await reencodePhoto(Buffer.from(await data.arrayBuffer()), renderings);
+      if (!sameType(u.content_type, photo.type)) {
+        throw new ToolRefusal(
+          `Upload ${i + 1} is a ${photo.type} file, but the request said ${u.content_type}. It was deleted. Ask again with request_photo_upload, giving its real type.`,
+        );
+      }
+      made.push(photo.images);
+    } catch (err) {
+      if (!(err instanceof PhotoError) && !(err instanceof ToolRefusal)) throw err;
+      await removeFiles(ctx, STAGING_BUCKET, [u.staged_path]);
+      if (err instanceof ToolRefusal) throw err;
+      throw new ToolRefusal(
+        `Upload ${i + 1} ${PROBLEM[err.problem]}. It was deleted, and no photos were added. Ask again with request_photo_upload to send a different file.`,
+      );
+    }
+  }
+  return made;
+}
+
+/** Save the site's two copies of each photo. False if any couldn't be. */
+async function saveCopies(ctx: AgentContext, uploads: Upload[], made: Rendered[][]): Promise<boolean> {
+  const photos = ctx.supabase.storage.from(PHOTOS_BUCKET);
+  // From an attempt that didn't finish. Nothing here is ever written over.
+  await removeFiles(ctx, PHOTOS_BUCKET, copiesOf(uploads));
+  const saved = await Promise.all(
+    uploads.flatMap((u, i) =>
+      [u.display_path, u.thumb_path].map((path, j) =>
+        photos.upload(path, made[i][j].data, { contentType: "image/jpeg", upsert: false }),
+      ),
+    ),
+  );
+  const failed = saved.find((s) => s.error);
+  if (failed) console.error("[mcp] photo copies not saved", failed.error?.message);
+  return !failed;
+}
+
+export const attachPhotos = defineTool({
+  name: "attach_photos",
+  title: "Add Uploaded Photos to a Property",
+  description:
+    `Add photos to their property's gallery, once their files have been sent to the links request_photo_upload gave. The preview returns a small copy of each picture: show the person the pictures themselves, not only the file names, so they can see these are the right ones. The site's copies carry no location or camera details. Removing a photo is done on the site. ${TWO_STEP}`,
+  roles: MEMBERS,
+  input: z.object({
+    upload_ids: z
+      .array(z.guid())
+      .min(1)
+      .max(MAX_PHOTOS)
+      .describe("The upload_id values from request_photo_upload, all for one property."),
+    confirm_token: confirmToken,
+  }),
+  annotations: CHANGES_SOMETHING,
+  async run(args, ctx) {
+    const confirming = args.confirm_token !== undefined;
+    const uploads = await ownUploads(ctx, args.upload_ids);
+    // Anything else (one not found, expired, or already added, as a repeated
+    // call's are) is the database's to answer, without the work.
+    const live =
+      uploads.length === args.upload_ids.length &&
+      uploads.every((u) => u.status === "reserved" && !expired(u));
+    const made = live
+      ? await readUploads(ctx, uploads, confirming ? [DISPLAY, THUMB] : [PREVIEW])
+      : null;
+
+    let kept = false;
+    try {
+      // If a copy isn't saved the database finds it missing, and adds nothing.
+      if (made && confirming) await saveCopies(ctx, uploads, made);
+      const answer = await runChange<Attaching>(
+        ctx,
+        "attach_photos",
+        { upload_ids: args.upload_ids },
+        args.confirm_token,
+        (a) => {
+          if (!made) throw new ToolFailure("A file has only just arrived. Make the same call again.");
+          return {
+            will_happen: `${a.photos.length === 1 ? "This photo is" : "These photos are"} added to the property's gallery.`,
+            ...onProperty(ctx, a.property),
+            photos: a.photos.map((p, i) => ({
+              upload_id: p.upload_id,
+              picture: i + 1,
+              file_name: quoted(SENDER, a.words.photos[i].file_name),
+              caption: quoted(SENDER, a.words.photos[i].caption),
+            })),
+            pictures: "The pictures that come with this answer are the photos themselves, in the same order. Show them to the person.",
+            who_will_see: "Everyone in the family, and any guest who has access to this property.",
+            becomes_the_cover: a.becomes_cover,
+            ...(a.becomes_cover
+              ? { about_the_cover: "Nobody has chosen a cover photo for this property, so it shows its newest one. That will be the first photo here." }
+              : {}),
+            confirm_before: a.photos.map((p) => p.expires_at).sort()[0],
+          };
+        },
+        async (a) => {
+          kept = true;
+          const done = a as unknown as Attached;
+          await removeFiles(ctx, STAGING_BUCKET, uploads.map((u) => u.staged_path));
+          revalidatePath("/properties");
+          refreshPropertyPages(done.property.slug);
+          return {
+            result: "photos_added",
+            ...onProperty(ctx, done.property),
+            photos: done.photos,
+            became_the_cover: done.becomes_cover,
+          };
+        },
+      );
+      return !confirming && !answer.isError && made
+        ? new LoggedAnswer(answer.data, false, made.map(([small]) => small.data))
+        : answer;
+    } finally {
+      // Not added, or no telling. If they were, Storage refuses this.
+      if (made && confirming && !kept) await removeFiles(ctx, PHOTOS_BUCKET, copiesOf(uploads));
+    }
+  },
+});

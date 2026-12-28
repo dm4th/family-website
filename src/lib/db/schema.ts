@@ -175,7 +175,8 @@ export type NewPropertyContact = typeof propertyContacts.$inferInsert;
 // ----------------------------------------------------------------------------
 // photos
 // ----------------------------------------------------------------------------
-export type PhotoSource = "upload" | "google_photos";
+/** `agent`: set only by the connector (PRD 47), never by the site itself. */
+export type PhotoSource = "upload" | "google_photos" | "agent";
 
 export const photos = pgTable(
   "photos",
@@ -206,6 +207,41 @@ export const photos = pgTable(
     index("photos_property_idx").on(table.propertyId, table.createdAt),
     index("photos_uploaded_by_idx").on(table.uploadedBy),
     index("photos_source_idx").on(table.source),
+  ],
+);
+
+// A photo an agent has reserved a place for (PRD 47). Written only by the
+// connector's database functions.
+export const agentPhotoUploads = pgTable(
+  "agent_photo_uploads",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    profileId: uuid("profile_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
+    propertyId: uuid("property_id")
+      .notNull()
+      .references(() => properties.id, { onDelete: "cascade" }),
+    fileName: text("file_name").notNull(),
+    contentType: text("content_type").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    caption: text("caption"),
+    stagedPath: text("staged_path").notNull().unique(),
+    displayPath: text("display_path").notNull().unique(),
+    thumbPath: text("thumb_path").notNull().unique(),
+    status: text("status").$type<"reserved" | "attached">().notNull().default("reserved"),
+    photoId: uuid("photo_id").references(() => photos.id, { onDelete: "set null" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true })
+      .notNull()
+      .default(sql`now() + interval '30 minutes'`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    clearedAt: timestamp("cleared_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("agent_photo_uploads_profile_created_idx").on(table.profileId, table.createdAt.desc()),
+    index("agent_photo_uploads_property_idx").on(table.propertyId),
+    index("agent_photo_uploads_photo_idx").on(table.photoId),
   ],
 );
 

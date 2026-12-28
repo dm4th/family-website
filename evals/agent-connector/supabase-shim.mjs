@@ -5,6 +5,8 @@
 import http from "node:http";
 import fs from "node:fs";
 
+// A real Storage server to send file requests to (PRD 47), or none.
+const storage = process.env.STORAGE && new URL(process.env.STORAGE);
 const upstream = new URL(process.argv[2] ?? "http://127.0.0.1:3100");
 const { jwks } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.url)));
 // Resend's API, as far as the site uses it: keeps what would have been sent.
@@ -24,6 +26,17 @@ http
       res.writeHead(code, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    const pass = (to, prefix, headers) => {
+      const out = http.request(
+        { host: to.hostname, port: to.port, method: req.method, path: req.url.slice(prefix.length), headers },
+        (up) => { res.writeHead(up.statusCode, up.headers); up.pipe(res); },
+      );
+      out.on("error", (e) => (res.headersSent ? res.destroy() : json(502, { message: String(e) })));
+      req.pipe(out);
+    };
+    if (storage && url.pathname.startsWith("/storage/v1/")) {
+      return pass(storage, "/storage/v1", { ...req.headers, host: storage.host });
+    }
     if (url.pathname === "/auth/v1/.well-known/jwks.json") return json(200, jwks);
     if (url.pathname === "/auth/v1/user") {
       const { sub, email } = claims(req);
@@ -87,13 +100,7 @@ http
       const headers = { ...req.headers, host: upstream.host };
       // Supabase's gateway treats the bare publishable key as signed out.
       if (!headers.authorization?.includes(".")) delete headers.authorization;
-      const out = http.request(
-        { host: upstream.hostname, port: upstream.port, method: req.method, path: req.url.slice("/rest/v1".length), headers },
-        (up) => { res.writeHead(up.statusCode, up.headers); up.pipe(res); },
-      );
-      out.on("error", (e) => json(502, { message: String(e) }));
-      req.pipe(out);
-      return;
+      return pass(upstream, "/rest/v1", headers);
     }
     json(404, { path: url.pathname });
   })

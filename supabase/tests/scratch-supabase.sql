@@ -80,6 +80,8 @@ create table auth.webauthn_credentials (
   created_at timestamptz not null default now()
 );
 
+-- Left out when a real Supabase Storage makes its own (REAL_STORAGE, scratch-db.sh).
+\if :{?real_storage} \else
 create schema storage;
 grant usage on schema storage to anon, authenticated, service_role;
 create table storage.buckets (
@@ -96,6 +98,7 @@ create table storage.objects (
   owner uuid,
   owner_id text,
   metadata jsonb,
+  version text,
   created_at timestamptz not null default now()
 );
 create function storage.foldername(name text) returns text[] language sql immutable as $$
@@ -103,3 +106,4 @@ create function storage.foldername(name text) returns text[] language sql immuta
 alter table storage.objects enable row level security;
 alter table storage.buckets enable row level security;
 grant all on storage.objects, storage.buckets to anon, authenticated, service_role;
+\endif

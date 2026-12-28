@@ -21,6 +21,7 @@ type Attachment =
   // and links it into album_photos.
   | { kind: "album"; albumId: string };
 
+/** What the site itself may say. `agent` is the connector's (PRD 47). */
 export type PhotoSource = "upload" | "google_photos";
 
 /**
