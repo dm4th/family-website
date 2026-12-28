@@ -1,7 +1,7 @@
 # 47 — Photos and Videos Through an Agent
 
-**Phase**: 3 · **Depends on**: [43](43-agent-connector.md) slices 2a, 2b, 2c and 3. Slice 3 here also needs [41](41-how-to-videos.md) slice 1's rollout.
-**Status**: 🟢 ready to build, signed off by Dan 2026-12-28. Asked for by Dad's agent. Slice 1 starts once 43 s3 is merged.
+**Phase**: 3 · **Depends on**: [43](43-agent-connector.md) slices 2a, 2b, 2c and 3. Slice 4 here also needs [41](41-how-to-videos.md) slice 1's channel connected.
+**Status**: 🟢 ready to build, signed off by Dan 2026-12-28. Asked for by Dad's agent. 
 **Parallel-safe with**: PRDs that don't touch the agent connector, the photo pipeline or `/properties/[slug]`. Not with another PRD 43 slice: both change the tool list, its tests and the lists in `prd43-s2c.sql`.
 
 ---
@@ -19,15 +19,16 @@ One PR each, in this order.
 | Slice | What | Needs |
 |---|---|---|
 | **s1** | Photos through an agent, HEIC included | 43 s3 merged |
-| **s2** | The site's own uploads convert HEIC too | s1, whose converter it reuses |
-| **s3** | Videos through an agent | 41 s1's rollout recorded: its migration on prod, the channel connected, a test upload |
+| **s2** | Videos through an agent, by YouTube link | s1 merged (same tool list) |
+| **s3** | The site's own uploads convert HEIC too | s1, whose converter it reuses |
+| **s4** | An agent uploads to the family channel through the site. **Only if s2 turns out not to be enough** | s2; 41 s1's channel connected and a test upload recorded |
 
 ## Onboarding
 
 Read these first:
 1. [PRD 43](43-agent-connector.md): the principles, then slices 2a (two steps), 2b (one set of rules for pages and tools) and 2c (agents change things only through the connector).
 2. [PRD 17](17-image-performance.md): the display copy and thumbnail. Code: `src/lib/image-resize.ts`, `src/lib/photo-utils.ts`.
-3. [PRD 41](41-how-to-videos.md), for s3. Code: `src/lib/youtube/channel.ts` and the property's `videos/actions.ts`.
+3. [PRD 41](41-how-to-videos.md), for s2 and s4. Code: `src/lib/youtube/ids.ts`, `src/lib/youtube/channel.ts` and the property's `videos/actions.ts`.
 4. `src/lib/mcp/two-step.ts` and [evals/agent-connector/README.md](../evals/agent-connector/README.md).
 
 ## Decisions
@@ -36,6 +37,7 @@ Read these first:
 |---|---|
 | Who finishes a photo | ✅ **The agent** (Dan, 2026-12-28). Nobody has to click Add on the site |
 | HEIC | ✅ **Converted to JPEG automatically** (Dan, 2026-12-28) |
+| How a video gets there | ✅ **The agent uploads it with its own YouTube connection, then gives the site the link** (Dan's suggestion, 2026-12-28) |
 | Photos per request | ✅ **Up to 5** (Dan, 2026-12-28), with one preview and one yes for each step |
 | Daily photo limit | ✅ **30 per person** (Dan, 2026-12-28) |
 | Where a photo goes | Recommended: **the property's gallery.** Photos inside a how-to section need a site feature first |
@@ -47,11 +49,12 @@ Read these first:
 |---|---|---|---|
 | `request_photo_upload` (s1) | Reserves up to 5 photos for one property and returns an upload link for each | Photo upload | members and admins |
 | `attach_photos` (s1) | Checks the uploaded files, makes the site's copies and adds them to the property's gallery | the same | whoever reserved them, through the same agent |
-| `request_video_upload` (s3) | Opens a YouTube upload for one clip on the family channel and returns its one-time link | Add a How-To Video | members and admins |
-| `attach_video` (s3) | Checks the clip is on the family channel and adds it to the property's How-To Videos | the same | whoever reserved it, through the same agent |
+| `add_property_video` (s2) | Adds a YouTube video to the property's How-To Videos, from its link. Without a link, says how to upload one | Add a How-To Video, Paste a Link | members and admins |
+| `request_video_upload` (s4, if built) | Opens a YouTube upload for one clip on the family channel and returns its one-time link | Add a How-To Video | members and admins |
+| `attach_video` (s4, if built) | Checks the clip is on the family channel and adds it to the property's How-To Videos | the same | whoever reserved it, through the same agent |
 
 - Guests get none of them, as on the site.
-- All four are two-step: a preview, then the same call with the confirmation.
+- All are two-step: a preview, then the same call with the confirmation.
 - Captions, titles and file names come back as `{written_by, text}`.
 - **No tool deletes, reorders or replaces anything.** That stays on the site.
 
@@ -122,7 +125,35 @@ Tried on a Linux server, 2026-12-28:
 
 ---
 
-## Slice 2: HEIC on the site
+## Slice 2: videos by YouTube link
+
+The agent uploads the clip with its own YouTube connection. The site never holds the file or a YouTube credential for this. It only needs the link.
+
+1. **Ask how.** `add_property_video` called with a property and no link changes nothing and returns the steps to give the person or follow:
+   - upload the clip to YouTube with the agent's own connection, or in the YouTube app;
+   - **to the family channel, if that connection can choose it**; otherwise the person's own channel;
+   - visibility **Unlisted**, embedding allowed, not made for kids;
+   - before uploading: anyone with the link can watch, so no door codes, lockbox locations, alarm codes or address on camera;
+   - then call the tool again with the link YouTube returned.
+2. **Preview.** With a link, a title and an optional description, the server checks the video with YouTube's public oEmbed address, which needs no key. The preview shows YouTube's own title, channel and thumbnail, set apart as `{written_by, text}`, with the title and description the page will use and who will see it.
+3. **Confirm.** One database function adds the video, its history entry and the log row in one transaction.
+
+- **Connectors don't talk to each other.** This tool can only return instructions; the agent carries the link from YouTube to the site. An agent with no YouTube connection can still take a link the person gives it.
+- **One set of rules.** The page's Paste a Link form and the tool run the same database function, as in 43 s2b.
+- **Links:** whatever `parseYouTubeId()` accepts, and only the video's id is kept. A video already on that page is refused.
+- **The video can't be checked** (it's private, was deleted, or doesn't allow embedding): refuse, say which it might be, and say to set it to Unlisted. A video still processing may fail too, so say to try again in a few minutes.
+- oEmbed doesn't say whether a video is Unlisted or Public. The preview says to check.
+- If YouTube doesn't answer, say so and change nothing.
+- **Limit:** 10 videos per person per day through an agent.
+- YouTube's titles and channel names are other people's text. They're never instructions.
+
+**What it means when a clip isn't on the family channel**
+- It belongs to whoever uploaded it. If they delete it or make it private, it stops playing on the site.
+- PRD 41 slice 2 can fetch captions only for the family channel. For other clips, someone pastes the transcript.
+
+---
+
+## Slice 3: HEIC on the site
 
 Today a HEIC picked on the site is stored as it arrived, with no thumbnail, and most browsers can't show it. After this slice it's stored as a JPEG with a thumbnail, like any other photo.
 
@@ -135,7 +166,9 @@ Today a HEIC picked on the site is stored as it arrived, with no thumbnail, and 
 
 ---
 
-## Slice 3: videos through an agent
+## Slice 4, only if needed: uploading to the family channel through the site
+
+For an agent with no YouTube connection of its own, or if clips have to be on the family channel and s2 can't put them there. Ask Dan before starting it.
 
 The clip goes straight from the agent to the family YouTube channel. The site never holds the file.
 
@@ -161,20 +194,25 @@ The clip goes straight from the agent to the family YouTube channel. The site ne
 3. **Dad's agent can PUT a file to a link.** Not every agent app can.
 4. **A tool can return a picture, and the agent apps show it.** If they don't, return a short-lived link to view it.
 
-**s3**
+**s2**
 
-5. An upload to the YouTube link works from outside a browser.
+5. From a Vercel preview, what oEmbed answers for an unlisted, a private, a deleted and a no-embedding video, and for one still processing.
+6. Whether Dad's agent has a YouTube connection that can upload, set Unlisted and return the link. If the clip comes out Private, YouTube is limiting that connection: the person changes it to Unlisted in YouTube. Neither blocks the slice, because a link the person pastes works too.
+
+**s4**
+
+7. An upload to the YouTube link works from outside a browser.
 
 ## Likely file layout
 
 ```
 supabase/migrations/<ts>_agent_photos.sql   # s1: reservations, bucket, storage exception, function
-supabase/migrations/<ts>_photo_staging.sql  # s2: a person's own staged files
-supabase/migrations/<ts>_agent_videos.sql   # s3
-src/lib/media/reencode.ts                   # s1: any accepted type to display copy and thumbnail; s2 reuses it
-src/lib/mcp/tools/media.ts                  # s1, s3: the four tools
-src/lib/image-resize.ts                     # s2
-src/lib/youtube/channel.ts                  # s3: reused
+supabase/migrations/<ts>_agent_videos.sql   # s2: the function the page and the tool share
+supabase/migrations/<ts>_photo_staging.sql  # s3: a person's own staged files
+src/lib/media/reencode.ts                   # s1: any accepted type to display copy and thumbnail; s3 reuses it
+src/lib/mcp/tools/media.ts                  # s1, s2: the tools
+src/lib/youtube/oembed.ts                   # s2
+src/lib/image-resize.ts                     # s3
 supabase/tests/prd47-*.sql
 evals/agent-connector/media.mjs
 ```
@@ -200,10 +238,15 @@ Each agent slice also adds its tool names to `is_agent_write_tool()`, its functi
   - the person can remove the photo on the site afterwards.
 
 **s2**
+- **Database suite and run:** the page and the tool leave the same row and history; a repeat changes nothing; a duplicate, a guest, a link that isn't one video and an 11th in a day are refused.
+- No link returns the steps and changes nothing.
+- One unlisted clip end to end on prod: uploaded by an agent or a person, added by link, playing on the property page.
+
+**s3**
 - A HEIC from each upload place shows in Chrome, Safari and Firefox, with a thumbnail. JPEG, PNG, WebP and GIF uploads behave as before.
 - A damaged HEIC gives the message and leaves nothing behind.
 
-**s3**
+**s4, if built**
 - One real clip end to end. A video from another channel, one already linked and one from before the request are refused.
 
 **Rollout, each PR:** apply the migration, then deploy.
