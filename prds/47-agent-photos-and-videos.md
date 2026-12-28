@@ -284,12 +284,13 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 
 **Pre-flight**
 1. **Storage exception: passes** on a real Storage server run locally from its public source (`4b969ca`). A link works once, for its own path. Its lifetime is a server setting: Supabase documents two hours. The hosted version hasn't been checked.
-2. **HEIC: passes locally**, on made-up files and public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). The files the build packages for this route are enough to convert on their own. **Still to do: a Vercel deployment, and real iPhone photos from Dan, a Live Photo included.**
+2. **HEIC: passes locally**, on made-up files and public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). The files the build packages for this route are enough to convert on their own. Four real iPhone photos from Dan convert too, but they had arrived as JPEG (sideways, Display P3), so they don't test HEIC. **Still to do: a Vercel deployment, and an original HEIC from Dan, a Live Photo included.** A temporary test page on its own branch, never merged, is for both.
 3. **Dad's agent sending a file to a link: still to do**, with Dan.
 4. **Agent apps showing a returned picture: still to do**, with Dan. If they don't, the preview can save its small copy at the reserved thumbnail path and return a short-lived link to it, which the storage rule already allows.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint` and `next build` pass.
+- **Claude Security scan** of the branch's changes at `c759df9`, medium effort: no findings. Only this PRD's text changed after it.
 - **Database suite** (`supabase/tests/prd47-s1.sql`): 104 checks, all pass. It includes more than 6,000 attempts on files, by person, path, stage and operation.
 - **Storage run** (`storage.mjs`, real Storage server): 187 checks, all pass. It fails when the operation check, the `x-upsert` check or the agent match is taken out on purpose.
 - **Upload run** (`media.mjs`, real Storage server): 112 checks, all pass.
