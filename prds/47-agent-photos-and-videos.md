@@ -1,7 +1,7 @@
 # 47 — Photos and Videos Through an Agent
 
 **Phase**: 3 · **Depends on**: [43](43-agent-connector.md) slices 2a, 2b, 2c and 3. Slice 3 here also needs [41](41-how-to-videos.md) slice 1's rollout.
-**Status**: 📝 draft (2026-12-28), for Dan's sign-off. Asked for by Dad's agent.
+**Status**: 🟢 ready to build, signed off by Dan 2026-12-28. Asked for by Dad's agent. Slice 1 starts once 43 s3 is merged.
 **Parallel-safe with**: PRDs that don't touch the agent connector, the photo pipeline or `/properties/[slug]`. Not with another PRD 43 slice: both change the tool list, its tests and the lists in `prd43-s2c.sql`.
 
 ---
@@ -36,8 +36,8 @@ Read these first:
 |---|---|
 | Who finishes a photo | ✅ **The agent** (Dan, 2026-12-28). Nobody has to click Add on the site |
 | HEIC | ✅ **Converted to JPEG automatically** (Dan, 2026-12-28) |
-| Photos per request | Recommended: **up to 5**, with one preview and one yes for each step |
-| Daily photo limit | Recommended: **30 per person** |
+| Photos per request | ✅ **Up to 5** (Dan, 2026-12-28), with one preview and one yes for each step |
+| Daily photo limit | ✅ **30 per person** (Dan, 2026-12-28) |
 | Where a photo goes | Recommended: **the property's gallery.** Photos inside a how-to section need a site feature first |
 | Draft flag | Recommended: **no.** The preview is where the person checks |
 
