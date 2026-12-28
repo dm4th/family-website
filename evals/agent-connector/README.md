@@ -181,8 +181,8 @@ psql -d s47 -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s1.sql
 
 The other two need a real Supabase Storage server, because the rule leans on how
 it asks the database for permission. Get a checkout of
-[supabase/storage](https://github.com/supabase/storage), and the Node version in
-its `.nvmrc` to run it with:
+[supabase/storage](https://github.com/supabase/storage), and the Node version its
+`package.json` asks for (26 when this was written):
 
 ```bash
 git clone https://github.com/supabase/storage && (cd storage && npm ci)
