@@ -13,6 +13,9 @@ function check(ok, name, extra) {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok || extra === undefined ? "" : `  ${JSON.stringify(extra)}`}`);
 }
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// The notice to administrators is kept apart from the emails the site sends too.
+const NOTICE = "An agent invited a new family member";
+let notices = [];
 const outbox = async (down = false) => (await fetch(`${SUPABASE}/__outbox${down ? "?down=1" : ""}`)).json();
 const direct = (token, path, init = {}) => fetch(`${SUPABASE}/rest/v1/${path}`, {
   ...init, headers: { authorization: `Bearer ${token}`, apikey: "x", "content-type": "application/json", prefer: "return=representation" },
@@ -61,6 +64,8 @@ function clear() {
        update profiles set deactivated_at = null where id = '${id(1, 1)}'`);
 }
 async function left() {
+  const mail = await outbox();
+  notices = mail.filter((m) => m.subject === NOTICE);
   const all = (t) => JSON.parse(sql(`select coalesce(json_agg(to_jsonb(x) - '{created_at,updated_at}'::text[] order by to_jsonb(x)::text), '[]') from ${t} x`));
   return {
     rows: [all("property_guests"), all("properties"), all("bookings"), all("profiles"),
@@ -68,7 +73,7 @@ async function left() {
       JSON.parse(sql(`select coalesce(json_agg(to_jsonb(x) - '{id,token,created_at,expires_at}'::text[] || jsonb_build_object('lasts', x.expires_at::date - current_date) order by email), '[]') from invitations x`))],
     history: JSON.parse(sql(`select coalesce(json_agg(jsonb_build_object('by', changed_by, 'type', entity_type, 'diff', diff) order by created_at), '[]') from revisions where entity_type <> 'booking'`)),
     via: sql(`select string_agg(distinct coalesce(via_agent, '-'), ',') from revisions where entity_type <> 'booking'`),
-    mail: (await outbox()).sort((a, b) => String(a.to).localeCompare(String(b.to))),
+    mail: mail.filter((m) => m.subject !== NOTICE).sort((a, b) => String(a.to).localeCompare(String(b.to))),
   };
 }
 sql(`insert into auth.oauth_clients values ('${id("e", 1)}', 'Test Agent') on conflict do nothing;
@@ -92,9 +97,11 @@ const BOTH = [
 for (const [who, n] of Object.entries({ member: 1, "property admin": 9, "site admin": 2 })) {
   for (const [what, [action, path, bound, fields], [tool, args], how] of BOTH) {
     clear(); await outbox();
-    const a = await viaSite(n, path, action, bound, fields); const site = await left();
+    const a = await viaSite(n, path, action, bound, fields); const site = await left(); const bySite = notices.length;
     clear();
     const b = await viaTool(n, tool, args); const agent = await left();
+    const told = tool === "invite_member" && how !== "refused" ? 1 : 0;
+    check(bySite === 0 && notices.length === told && notices.every((m) => equal(m.to, ["p43-2@test.local"])), `${who} ${what}: ${told ? "administrators are told about the agent's, not the site's" : "administrators aren't emailed"}`, notices);
     check(how === "refused" ? a.status === "error" && b.done.isError && a.message === b.done.message : ["created", "granted", "invited"].includes(a.status) && b.done.outcome === "done",
       `${who} ${what}: ${how === "refused" ? "refused both ways, in the same words" : "done both ways"}`, { a, b: b.done });
     check(equal(site.rows, agent.rows) && equal(site.history, agent.history) && agent.history.length === (how === "refused" ? 0 : 1) && !JSON.stringify(agent.history).includes("@"), `${who} ${what}: same rows and history, with no address in the history`, { site, agent });
@@ -147,8 +154,10 @@ check((await left()).rows[4].length === 0, "and no one was invited");
 clear(); await outbox();
 let p = await call(1, "invite_member", { email: NEW, relation: "sibling" });
 check(p.nothing_changed_yet && /^An invitation is made/.test(p.will_happen) && p.invite === NEW && p.role === "Family member" && equal(p.emails_go_to, [NEW]) && p.relation_to_this_member === "sibling" && p.they_can_see.startsWith("Everything a family member can"), "member preview: who, as what, what they'll see, and the email", p);
+check(/administrators get an email/.test(p.administrators_are_told) && !p.text.includes("p43-2@"), "member preview: says administrators are told, without their addresses", p);
 p = await call(1, "invite_guest", { email: NEW, property: "p43-one", booking_id: STAY });
 check(/^An invitation is made/.test(p.will_happen) && p.property.name === "Property One" && p.stay.booking_id === STAY && p.stay_booked_by.text === "Mia Member" && equal(p.emails_go_to, [NEW]) && p.they_can_see.startsWith("That property's page"), "guest preview, no account: an invitation, the property, the stay and the email", p);
+check(!p.administrators_are_told, "guest preview: no word of administrators, who aren't told", p);
 p = await call(1, "invite_guest", { email: "P43-4@test.local", property: "p43-one" });
 check(/access to the property at once/.test(p.will_happen) && p.account_name.text === "Nora Nogrant" && equal(p.emails_go_to, []) && /No email/.test(p.about_the_email) && !p.stay, "guest preview, with an account: access at once, no email", p);
 p = await call(9, "set_property_status", { property: "p43-one", status: "retired" });
@@ -184,7 +193,8 @@ for (const [tool, args, altered, table, mails] of TOOLS) {
   const n = 9, other = 2; // a member who runs Property One; and a site admin
   clear(); await outbox();
   const start = await left();
-  const untouched = async () => equal(await left(), start);
+  const untouched = async () => equal(await left(), start) && notices.length === 0;
+  const told = tool === "invite_member" ? 1 : 0;
   p = await call(n, tool, args);
   check(p.nothing_changed_yet && await untouched(), `${name}: a preview changes nothing and emails no one`, p);
   const token = p.confirm_token;
@@ -196,10 +206,10 @@ for (const [tool, args, altered, table, mails] of TOOLS) {
   check(r.isError && await untouched(), `${name}: log down, nothing written and no email`, r);
   const three = await Promise.all([0, 1, 2].map(() => call(n, tool, { ...args, confirm_token: token })));
   const after = await left();
-  check(three.every((t) => t.outcome === "done") && three.filter((t) => !t.already_done).length === 1 && after.history.length === 1 && after.mail.length === mails,
+  check(three.every((t) => t.outcome === "done") && three.filter((t) => !t.already_done).length === 1 && after.history.length === 1 && after.mail.length === mails && notices.length === told,
     `${name}: three confirmed calls at once make one change, ${mails} email${mails === 1 ? "" : "s"}`, { three, history: after.history, mail: after.mail.length });
   r = await call(n, tool, { ...args, confirm_token: token });
-  check(r.already_done === true && equal(await left(), { ...after, mail: [] }) && r.emails === (mails ? "already_handled" : "none"), `${name}: again later, nothing more`, r);
+  check(r.already_done === true && equal(await left(), { ...after, mail: [] }) && notices.length === 0 && r.emails === (mails ? "already_handled" : "none"), `${name}: again later, nothing more`, r);
   const over = await call(n, tool, args);
   check(over.isError && /already/i.test(over.message), `${name}: starting over with the same thing is refused`, over);
   // Two conversations, a preview each, confirmed at the same moment. The write is slowed so they overlap.
@@ -211,7 +221,7 @@ for (const [tool, args, altered, table, mails] of TOOLS) {
     const both = await Promise.all(pair.map(([x, y]) => call(x, tool, { ...args, confirm_token: y.confirm_token })));
     sql(`drop trigger a_slow on ${table}; drop function slow()`);
     const once = await left();
-    check(both.filter((t) => t.outcome === "done").length === 1 && both.filter((t) => t.error === "refused").length === 1 && once.history.length === 1 && once.mail.length === mails,
+    check(both.filter((t) => t.outcome === "done").length === 1 && both.filter((t) => t.error === "refused").length === 1 && once.history.length === 1 && once.mail.length === mails && notices.length === told,
       `${name}: ${label} is done once`, { both, history: once.history, mail: once.mail.length });
   };
   await race("the same thing from two previews at once", [n, n]);
@@ -273,6 +283,54 @@ clear();
 sql(`insert into invitations (email, role, invited_by, token, expires_at) values ('${NEW}', 'member', '${id(1, 2)}', 'old', now() - interval '1 day')`);
 r = await call(1, "invite_member", { email: NEW });
 check(r.isError && /already a pending invitation/.test(r.message) && /run out/.test(r.message), "an old invitation that ran out: says so, and what to do", r);
+
+// ---- The notice to administrators
+sql(`create table kept_people as select id, email, full_name, role, deactivated_at from profiles; create table kept_clients as select * from auth.oauth_clients`);
+const people = (q) => sql(`set session_replication_role = replica; ${q}`);
+const adminsAre = () => notices.map((m) => m.to.join()).sort();
+clear(); await outbox();
+people(`update profiles set role = 'admin' where id in ('${id(1, 9)}', '${id(1, 6)}'); update profiles set full_name = 'Mia <b>Member</b>' where id = '${id(1, 1)}';
+        update auth.oauth_clients set client_name = E'Nice <img src=x>\\nAgent' where id = '${id("e", 1)}'`);
+done = (await viaTool(1, "invite_member", { email: NEW })).done;
+now = await left();
+let secret = sql("select token from invitations");
+check(done.emails === "sent" && done.notice_to_administrators === "sent" && equal(adminsAre(), ["p43-2@test.local", "p43-9@test.local"]) && now.mail.length === 1, "one each, to every administrator whose account is on, and the invitation still goes", { to: adminsAre(), done });
+const [notice] = notices;
+check([notice.html, notice.text].every((t) => t.includes(NEW) && /revoke the invitation on the Admin page/.test(t) && t.includes("the name it gives itself") && t.includes(`${BASE}/admin`)) && notice.html.includes(">Open Admin</a>"), "it says who, whose agent, the agent's own name and what to do", notice);
+check(!/<b>|<img/.test(notice.html) && notice.html.includes("Mia &lt;b&gt;Member&lt;/b&gt;") && notice.html.includes("Nice &lt;img src=x&gt; Agent"), "names in it are shown as text", notice.html);
+check([...notice.html.matchAll(/href="([^"]*)"/g)].every((m) => m[1] === `${BASE}/admin`) && !JSON.stringify(notice).includes(secret) && !/login|token=|\u2014/.test(JSON.stringify(notice)), "its one link is the Admin page, and it has no token", notice);
+check(!done.text.includes("p43-2@") && !done.text.includes("p43-9@"), "the agent isn't given administrators' addresses", done);
+clear();
+done = (await viaTool(9, "invite_member", { email: NEW })).done;
+await left();
+check(done.notice_to_administrators === "sent" && adminsAre().includes("p43-9@test.local"), "an administrator's own agent: they're told too", adminsAre());
+// Each email goes whatever happens to the other.
+clear();
+people("update profiles set role = 'member' where role = 'admin'");
+done = (await viaTool(1, "invite_member", { email: NEW })).done;
+now = await left();
+check(done.outcome === "done" && done.emails === "sent" && done.notice_to_administrators === "not_sent" && now.rows[4].length === 1 && now.mail.length === 1, "no notice sent: the invitation and its email stand", done);
+people("update profiles p set full_name = k.full_name, role = k.role, deactivated_at = k.deactivated_at from kept_people k where k.id = p.id; update auth.oauth_clients c set client_name = k.client_name from kept_clients k where k.id = c.id; drop table kept_people, kept_clients");
+clear(); await outbox();
+await fetch(`${SUPABASE}/__outbox?refuse=${NEW}`);
+done = (await viaTool(1, "invite_member", { email: NEW })).done;
+now = await left();
+check(done.emails === "not_sent" && done.notice_to_administrators === "sent" && notices.length === 1 && now.mail.length === 0, "the invitation email fails: administrators are still told", done);
+clear();
+await fetch(`${SUPABASE}/__outbox?refuse=p43-2@test.local`);
+done = (await viaTool(1, "invite_member", { email: NEW })).done;
+now = await left();
+check(done.emails === "sent" && done.notice_to_administrators === "not_sent" && notices.length === 0 && now.mail.length === 1 && now.rows[4].length === 1, "the notice fails: the invitation and its email stand", done);
+// The first answer was lost, so a repeat sends them: once.
+for (const [status, mails, told] of [["pending", 1, 1], ["accepted", 0, 1], ["revoked", 0, 0]]) {
+  clear(); await outbox();
+  p = await call(1, "invite_member", { email: NEW });
+  await direct(agentToken(1), "rpc/agent_change", { method: "POST", body: JSON.stringify({ p_tool: "invite_member", p_args: { email: NEW, role: "member" }, p_confirm_token: p.confirm_token }) });
+  sql(`update invitations set status = '${status}'`);
+  await Promise.all([0, 1, 2].map(() => call(1, "invite_member", { email: NEW, confirm_token: p.confirm_token })));
+  now = await left();
+  check(now.mail.length === mails && notices.length === told, `answer lost, invitation ${status} since: ${told ? "administrators are told once" : "no one is emailed"}`, { mail: now.mail.length, notices: notices.length });
+}
 
 // ---- Never the invitation's token, nor anyone's address but the one asked about
 clear();
