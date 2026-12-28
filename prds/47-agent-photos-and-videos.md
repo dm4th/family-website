@@ -1,7 +1,7 @@
 # 47 — Photos and Videos Through an Agent
 
 **Phase**: 3 · **Depends on**: [43](43-agent-connector.md) slices 2a, 2b, 2c and 3. Slice 4 here also needs [41](41-how-to-videos.md) slice 1's channel connected.
-**Status**: 🟢 ready to build, signed off by Dan 2026-12-28. Asked for by Dad's agent. 
+**Status**: 🔨 **slice 1 built 2026-12-28 (PR #88)**: photos through an agent; see Implementation. Slices 2 and 3 are still to build. Signed off by Dan 2026-12-28. Asked for by Dad's agent.
 **Parallel-safe with**: PRDs that don't touch the agent connector, the photo pipeline or `/properties/[slug]`. Not with another PRD 43 slice: both change the tool list, its tests and the lists in `prd43-s2c.sql`.
 
 ---
@@ -254,3 +254,50 @@ Each agent slice also adds its tool names to `is_agent_write_tool()`, its functi
 ## Not in this PRD
 
 Removing or reordering media through an agent, photos inside how-to sections, photos for people or albums through an agent, and image transforms on Supabase Pro.
+
+---
+
+## Implementation
+
+### Slice 1 (PR #88, built 2026-12-28): photos through an agent
+
+**What shipped**
+- **`request_photo_upload` and `attach_photos`**, for members and admins: [tools/media.ts](../src/lib/mcp/tools/media.ts). Both are two-step, through `agent_change()` and `runChange()`.
+- **Migration** [20261230000001_agent_photos.sql](../supabase/migrations/20261230000001_agent_photos.sql), **not yet on prod**: the reservations table, the `photo-staging` bucket, the storage exception, and the rules `reserve_photos()` and `attach_photos()`.
+- **The converter**: [reencode.ts](../src/lib/media/reencode.ts) (type from the file's own bytes, size limits, the JPEGs) and [heic.ts](../src/lib/media/heic.ts) (reading HEIC). Slice 3 reuses both.
+- A tool's answer can carry pictures ([registry.ts](../src/lib/mcp/registry.ts)).
+
+**The storage exception**
+- `agent_photo_object()` decides, from the person, the agent, the reservation and the exact path. The "agent tokens change nothing" policy is untouched, so nothing is ever replaced or moved.
+- **It also checks what Storage says it's doing.** A staged file can be added only by making an upload link, and a copy only by an ordinary upload. Neither can be asked for with `x-upsert`, because a link made that way could replace the file later.
+- Storage passes both facts to the database as settings (`storage.operation`, `request.headers`). If a Storage version doesn't, agents can't add photos and nothing else changes.
+- `attach_photos()` holds the copies' rows until it commits, so a delete under way waits and then finds them in use.
+- **What enforces what:** Storage and the database enforce who, which paths, sizes and types. Converting, resizing and removing metadata are the site's server, as they're the browser's for a photo added on the site.
+
+**Decisions made during build**
+- **`libheif-js` directly, not `heic-decode`.** `heic-decode` gives a file's first picture, not its main one, and drops the color profile. The site calls the same unmodified library itself.
+- **Each HEIC is read in its own worker thread**, one at a time per server instance, for at most 25 seconds. The server keeps answering, the memory comes back, and a file that crashes the decoder takes nothing else with it.
+- **A file the site can't use is deleted from staging** and refused with the reason, so the same reservation can take another.
+- The first photo named is the newest, so it's the one that becomes the cover.
+- `photos.source = 'agent'` can be set only by the database function.
+- The "admin storage tally" this PRD mentions isn't in the code, so there was nothing to change there.
+
+**Pre-flight**
+1. **Storage exception: passes** on a real Storage server run locally from its public source (`4b969ca`). A link works once, for its own path. Its lifetime is a server setting: Supabase documents two hours. The hosted version hasn't been checked.
+2. **HEIC: passes locally**, on made-up files and public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). The files the build packages for this route are enough to convert on their own. **Still to do: a Vercel deployment, and real iPhone photos from Dan, a Live Photo included.**
+3. **Dad's agent sending a file to a link: still to do**, with Dan.
+4. **Agent apps showing a returned picture: still to do**, with Dan. If they don't, the preview can save its small copy at the reserved thumbnail path and return a short-lived link to it, which the storage rule already allows.
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint` and `next build` pass.
+- **Database suite** (`supabase/tests/prd47-s1.sql`): 104 checks, all pass. It includes more than 6,000 attempts on files, by person, path, stage and operation.
+- **Storage run** (`storage.mjs`, real Storage server): 187 checks, all pass. It fails when the operation check, the `x-upsert` check or the agent match is taken out on purpose.
+- **Upload run** (`media.mjs`, real Storage server): 112 checks, all pass.
+- **Slice 43 s2c's suite** passes (193), with the storage exception listed. What each person's browser can do is the same before and after; the only new lines are attempts on the new bucket's own row, all refused.
+- Earlier runs: parity (241), bookings (223), edits (200), admin (203), writes (81), open forms (14), end-to-end. The other suites in `supabase/tests` print the same results with and without the migration.
+
+**Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 203 and 81). The new app needs the migration first, or both tools answer that it didn't work.
+
+**Open follow-ups**
+- Only the agent that reserved a photo can clear its leftovers. If it's disconnected first, its files stay in `photo-staging`, private and at most 30 a day per person. Slice 3's staging rule for a person's own files could clear them.
+- Five photos of 48 megapixels may come close to the function's 60 seconds. Time it on Vercel.
