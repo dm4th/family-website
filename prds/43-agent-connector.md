@@ -484,7 +484,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **One plain `parity.sh`** passes from start to finish: parity (241), bookings (223), edits (200), admin (203) and writes (81). Open forms (14) and end-to-end (22) pass.
 - **Slice 2c's suite** passes (187), with the new changes on its lists. What each person's browser can do, 1,744 attempts, is identical before and after the migration.
 - The other suites in `supabase/tests` give the same results with and without the migration, and slice 1a's two pass.
-- **Claude Security scan** of this branch's changes: still to run. The PR stays a draft until it has.
+- **Claude Security scan** of this branch's changes ran on 2026-12-28 (medium effort, all 30 changed files): no findings.
 
 **Rollout:** apply the migration, **then** deploy. The live app keeps working in between: `main`'s build was run on the new schema, and its runs passed (222, 223, 200 and 69), as did inviting a member and a guest, letting a guest in, and setting a status. The new app needs the migration first, or no one can be invited and the Admin page's status menu won't save.
 

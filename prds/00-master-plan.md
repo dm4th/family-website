@@ -81,7 +81,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 3 | **43 s2c**: agents change things only through the connector (migration `20261227000003_agent_writes_through_connector.sql`). Ships before 43 s2b, and before more of the family connects an agent | 43 s2a | ✅ (PR #85) |
 | 3 | **43 s2b**: property edits, reminders and feedback (Claude Security scan) | 43 s2a | ✅ (PR #84) |
 | 4 | **42 s3**: finance intelligent import (reuses 40 s5's module) | 42 s2, 40 s5 | ⬜ |
-| 4 | **43 s3**: site-admin tools (Claude Security scan) | 43 s2a, 43 s2b | 🔨 (PR #86) |
+| 4 | **43 s3**: site-admin tools (Claude Security scan) | 43 s2a, 43 s2b | ✅ (PR #86) |
 | 5 | **43 s4**: finance tools + finance opt-in | 42 s1–s3 | ⬜ |
 | 5 | **43 s5**: trust tools + trust opt-in (replaces 07) | 40 s4–s5 | ⬜ |
 
