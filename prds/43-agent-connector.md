@@ -235,7 +235,9 @@ Personal access tokens, any service-role path, agents acting for someone other t
 | **Muse** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | In a chat, ask it to add a custom connector and give it the same address. It shows a "Secure credentials store / Add custom connector" sheet with the hosts filled in → **Add** → sign in → **Allow** |
 | **Duet** | Not tested | Does it share Claude's connectors? |
 
-**Not confirmed yet:** that Disconnect refuses the next call on prod, and that a connection survives a token refresh (use it again more than an hour after connecting).
+**Disconnect:** ✅ confirmed on prod. After disconnecting an agent on Connected Agents, its next request was refused (Dan, recorded 2026-12-29).
+
+**Not confirmed yet:** that a connection survives a token refresh (use it again more than an hour after connecting).
 
 ### Slice 1b (PR #81, built 2026-12-25)
 
