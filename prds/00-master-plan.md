@@ -70,7 +70,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 |---|---|---|---|
 | 1 | **41 s1**: videos on property pages (site upload to YouTube) | YouTube channel + Google Cloud project | ✅ (PR #70) |
 | 1 | **44**: strong sign-in (passkeys + authenticator app + `is_strong_session()`) | passkeys enabled, RP ID chosen | ✅ (PR #69); prod walk recorded 2026-12-13 |
-| 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ✅ (PR #73); Claude and Muse connected on prod, Duet still to test |
+| 1 | **43 s1a**: connector plumbing + `whoami` + Connected Agents, **then the Claude/Duet/Muse connection tests** | Supabase OAuth server enabled | ✅ (PR #73); Claude, Muse and Duet work on prod, connection checks passed |
 | 2 | **40 s4**: strong session on every trust-vault read | 44 merged **and 44's prod walk recorded**; **Dad + Dan enroll an authenticator app before the migration** | ⬜ |
 | 2 | **42 s1**: encrypted personal finance vault | 44 merged **and 44's prod walk recorded**; `FINANCE_KEK` in Vercel Production | ✅ (PR #75) |
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ✅ (PR #81) |
