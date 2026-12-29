@@ -284,8 +284,8 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 
 **Pre-flight**
 1. **Storage exception: passes** on a real Storage server run locally from its public source (`4b969ca`). A link works once, for its own path. Its lifetime is a server setting: Supabase documents two hours. The hosted version hasn't been checked.
-2. **HEIC: passes locally**, on made-up files and public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). The files the build packages for this route are enough to convert on their own. Four real iPhone photos from Dan convert too, but they had arrived as JPEG (sideways, Display P3), so they don't test HEIC. **Still to do: a Vercel deployment, and an original HEIC from Dan, a Live Photo included.** A temporary test page on its own branch, never merged, is for both.
-3. **Dad's agent sending a file to a link: still to do**, with Dan.
+2. **HEIC: passes on Vercel**, on a temporary test page (its own branch, never merged). A made-up 48-megapixel HEIC converted in 1.8 s with a peak of 769 MB, and one over 50 megapixels was refused. A real 12-megapixel iPhone photo converted in 0.4 s, right way up, but the phone had sent it as JPEG. Locally it also passes on public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). **Not tried: an original HEIC from a family iPhone, a Live Photo included.**
+3. **An agent sending a file to a link: passes from a Muse agent.** A photo sent with PUT to a public echo service arrived whole, as `image/jpeg`. Not tried yet with one of the site's own upload links.
 4. **Agent apps showing a returned picture: still to do**, with Dan. If they don't, the preview can save its small copy at the reserved thumbnail path and return a short-lived link to it, which the storage rule already allows.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
@@ -301,4 +301,4 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 
 **Open follow-ups**
 - Only the agent that reserved a photo can clear its leftovers. If it's disconnected first, its files stay in `photo-staging`, private and at most 30 a day per person. Slice 3's staging rule for a person's own files could clear them.
-- Five photos of 48 megapixels may come close to the function's 60 seconds. Time it on Vercel.
+- Five detailed photos of 48 megapixels in one call haven't been timed on Vercel. From the timings above they should take about half of the function's 60 seconds.
