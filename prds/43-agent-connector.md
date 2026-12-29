@@ -45,7 +45,7 @@ This connector serves that material through read tools. The site hosts **no Q&A 
 | Agent | How it connects | Plan |
 |---|---|---|
 | **Muse** (Meta, 2026-09) | Developer-connector program (apply); can build its own MCP client over Streamable HTTP. OAuth from the Muse app is reported untested. | **Test the browser OAuth flow first.** Manual setup by Dad is fine. Dan applies to the connector program. |
-| **Claude / Duet** (Anthropic) | Custom connector = remote MCP + OAuth | **Test both.** Whether Duet picks up custom connectors is unconfirmed. |
+| **Claude / Duet** (Anthropic) | Custom connector = remote MCP + OAuth | Both work on prod (see Connection tests). |
 | **ChatGPT / Dots** (OpenAI) | Custom plugins = MCP; read+write on Business/Enterprise, read-only on Pro | Works within those plan limits |
 | **Instinct** | Remote MCP URL + sign-in flow (vendor pages only) | Probably works |
 
@@ -233,11 +233,11 @@ Personal access tokens, any service-role path, agents acting for someone other t
 |---|---|---|
 | **Claude** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | claude.ai/customize/connectors → **+ Add** → **Add custom connector** → `https://www.mathiesonfamily.app/api/mcp` → OAuth with **Automatic** registration → sign in → **Allow** on our consent page |
 | **Muse** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | In a chat, ask it to add a custom connector and give it the same address. It shows a "Secure credentials store / Add custom connector" sheet with the hosts filled in → **Add** → sign in → **Allow** |
-| **Duet** | Not tested | Does it share Claude's connectors? |
+| **Duet** | ✅ works with the connector (Dan, recorded 2026-12-29) | Not recorded yet: whether it picked up Claude's connector or was added separately |
 
 **Disconnect:** ✅ confirmed on prod. After disconnecting an agent on Connected Agents, its next request was refused (Dan, recorded 2026-12-29).
 
-**Not confirmed yet:** that a connection survives a token refresh (use it again more than an hour after connecting).
+**Longer connections:** ✅ confirmed on prod. An agent still worked more than an hour after connecting, without signing in again (Dan, recorded 2026-12-29).
 
 ### Slice 1b (PR #81, built 2026-12-25)
 
@@ -502,6 +502,5 @@ Personal access tokens, any service-role path, agents acting for someone other t
 ## Open follow-ups
 
 - Dan's Meta developer-connector application.
-- Whether Duet picks up custom connectors.
 - PRD 45 (property reviews) if wanted.
 - Revisit when Supabase's OAuth server leaves beta.
