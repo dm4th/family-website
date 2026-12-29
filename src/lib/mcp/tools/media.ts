@@ -1,4 +1,6 @@
-// Photos through an agent (PRD 47 s1). Two tools, each two-step
+// Photos and how-to videos through an agent (PRD 47 s1, s2).
+//
+// Photos: two tools, each two-step
 // (../two-step.ts): request_photo_upload reserves a place and gives a link to
 // send the file to; attach_photos checks the files, makes the site's copies and
 // adds them to the property's gallery.
@@ -9,6 +11,10 @@
 //
 // An upload link is a way in for whoever holds it, so one is never logged or
 // stored: a lost one is replaced by repeating the call.
+//
+// Videos: add_property_video, at the end. The agent uploads the clip to YouTube
+// with a connection of its own and gives the site the link. The site never holds
+// the clip, or a YouTube credential for this.
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -26,6 +32,8 @@ import {
 } from "@/lib/media/reencode";
 import { MAX_PHOTO_BYTES, PHOTOS_BUCKET } from "@/lib/photo-utils";
 import { refreshPropertyPages } from "@/lib/property-changes";
+import { parseYouTubeId, youTubeThumbnailUrl, youTubeWatchUrl } from "@/lib/youtube/ids";
+import { checkYouTubeVideo } from "@/lib/youtube/oembed";
 import {
   LoggedAnswer,
   ToolFailure,
@@ -34,7 +42,14 @@ import {
   type AgentContext,
   type ToolData,
 } from "../registry";
-import { CHANGES_SOMETHING, TWO_STEP, confirmToken, quoted, runChange } from "../two-step";
+import {
+  CHANGES_SOMETHING,
+  TWO_STEP,
+  callTwoStep,
+  confirmToken,
+  quoted,
+  runChange,
+} from "../two-step";
 import { onProperty, propertyRef, resolveProperty, rows, type PropertyRef } from "./shared";
 
 const MEMBERS = ["member", "admin"] as const;
@@ -42,8 +57,9 @@ const STAGING_BUCKET = "photo-staging";
 const MAX_PHOTOS = 5;
 /** Big enough to recognize a photo, small enough to send five. */
 const PREVIEW: Rendering = { maxEdge: 512, quality: 0.7 };
-/** Whose words a file name or a caption are. */
+/** Whose words a file name, a caption or a video's title are. */
 const SENDER = "this member or their agent";
+const UPLOADER = "whoever uploaded it to YouTube";
 
 type Upload = {
   id: string;
@@ -363,5 +379,131 @@ export const attachPhotos = defineTool({
       // Not added, or no telling. If they were, Storage refuses this.
       if (made && confirming && !kept) await removeFiles(ctx, PHOTOS_BUCKET, copiesOf(uploads));
     }
+  },
+});
+
+// ---- How-to videos, by YouTube link
+
+type VideoChange = {
+  property: PropertyRef;
+  id: string | null;
+  youtube_id: string;
+  words: { title: string; description: string | null };
+};
+
+const TOOL = "add_property_video";
+const ANYONE_CAN_WATCH =
+  "Anyone with the link can watch an Unlisted video, so it mustn't show door codes, lockbox locations, alarm codes or the address, on screen or spoken.";
+
+const HOW_TO_ADD = {
+  before_uploading: ANYONE_CAN_WATCH,
+  steps: [
+    "Upload the clip to YouTube with your own YouTube connection, if you have one. If not, the person can upload it in the YouTube app or at youtube.com. The site can't take the file from an agent.",
+    "Upload it to the family's YouTube channel if that connection can choose it. Otherwise the person's own channel is fine.",
+    "Set its visibility to Unlisted, allow embedding, and mark it as not made for kids. If it comes out Private, YouTube is limiting that connection, and the person can change it to Unlisted in YouTube.",
+    "Call add_property_video again with the property, the link YouTube gave, and a title.",
+  ],
+} as const;
+
+export const addPropertyVideo = defineTool({
+  name: TOOL,
+  title: "Add a How-To Video to a Property",
+  description:
+    `Add a YouTube video to a property's How-To Videos, from its link. If the clip isn't on YouTube yet, call this with only the property: nothing changes, and it returns the steps for getting it there. With a link and a title, it checks that YouTube can show the video on the site. Up to 10 videos a day for each person. Removing or reordering videos is done on the site. ${TWO_STEP}`,
+  roles: MEMBERS,
+  input: z.object({
+    property: propertyRef,
+    link: z
+      .string()
+      .max(500)
+      .optional()
+      .describe("The link to one YouTube video, from its Share button. Leave out to get the steps for uploading one."),
+    title: z.string().max(200).optional().describe("A short title for the page, like Cleaning the grill. Needed with a link."),
+    description: z
+      .string()
+      .max(5000)
+      .optional()
+      .describe("A few words about it, if the person wants them: when to do it, and anything the video doesn't show."),
+    confirm_token: confirmToken,
+  }),
+  annotations: CHANGES_SOMETHING,
+  async run(args, ctx) {
+    const property = await resolveProperty(ctx, args.property);
+
+    if (!args.link?.trim()) {
+      // The database logs it, as it does every call to a tool that can change something.
+      const answer = await callTwoStep<{ property: PropertyRef }>(
+        ctx,
+        "agent_change",
+        TOOL,
+        { property_id: property.id },
+        args.confirm_token,
+      );
+      if (answer.outcome === "refused") {
+        return new LoggedAnswer({ error: "refused", message: answer.message }, true);
+      }
+      return new LoggedAnswer({
+        outcome: "needs_a_link",
+        nothing_changed: true,
+        ...onProperty(ctx, property),
+        how_to_add_a_video: HOW_TO_ADD,
+      });
+    }
+
+    const youtubeId = parseYouTubeId(args.link);
+    if (!youtubeId) {
+      throw new ToolRefusal(
+        "That doesn't look like a link to one YouTube video. Copy it from the Share button on YouTube.",
+      );
+    }
+    // Before the preview only: a confirmation is for exactly this video, and a
+    // repeated call has to get its answer whether or not YouTube is up.
+    const onYouTube = args.confirm_token === undefined ? await checkYouTubeVideo(youtubeId) : null;
+    if (onYouTube?.state === "unavailable") {
+      throw new ToolRefusal(
+        "YouTube won't show that video on the site, so nothing was added. It may be private, deleted, or set not to allow embedding. In YouTube, set it to Unlisted and allow embedding. If it was only just uploaded, it may still be processing: try again in a few minutes.",
+      );
+    }
+    if (onYouTube?.state === "no_answer") {
+      throw new ToolFailure("YouTube didn't answer, so the video couldn't be checked and nothing was changed. Try again in a few minutes.");
+    }
+
+    return runChange<VideoChange>(
+      ctx,
+      TOOL,
+      {
+        property_id: property.id,
+        youtube_id: youtubeId,
+        title: args.title ?? null,
+        description: args.description ?? null,
+      },
+      args.confirm_token,
+      (v) => ({
+        will_happen: "The video is added at the end of the property's How-To Videos.",
+        ...onProperty(ctx, v.property),
+        video_to_add: {
+          title: quoted(SENDER, v.words.title),
+          description: quoted(SENDER, v.words.description),
+          url: youTubeWatchUrl(v.youtube_id),
+        },
+        on_youtube: {
+          title: quoted(UPLOADER, onYouTube?.title ?? null),
+          channel: quoted(UPLOADER, onYouTube?.channel ?? null),
+          thumbnail_url: youTubeThumbnailUrl(v.youtube_id),
+        },
+        ask_the_person_to_check: `That this is the right video, and that YouTube says it's Unlisted: the site can't tell Unlisted from Public. ${ANYONE_CAN_WATCH}`,
+        who_will_see: "On the site, everyone in the family and any guest who has access to this property. On YouTube, anyone with the link.",
+        if_it_changes_on_youtube: "The video stays on the YouTube channel it was uploaded to. If it's deleted or made private there, it stops playing here.",
+      }),
+      (v) => {
+        refreshPropertyPages(v.property.slug);
+        return {
+          result: "video_added",
+          ...onProperty(ctx, v.property),
+          video_id: v.id,
+          url: youTubeWatchUrl(v.youtube_id),
+        };
+      },
+    );
   },
 });

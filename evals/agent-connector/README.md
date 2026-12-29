@@ -57,7 +57,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-five member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-six member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).

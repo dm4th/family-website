@@ -33,9 +33,11 @@ if [ -n "${REAL_STORAGE:-}" ]; then
   for _ in $(seq 60); do curl -fs -o /dev/null "$STORAGE/status" && break; sleep 0.5; done
 fi
 node "$here/supabase-shim.mjs" http://127.0.0.1:3100 >"$LOGS"/p43-shim.log 2>&1 &
+# The site asks a stand-in for YouTube, and can reach nothing else outside (fake-youtube.mjs).
 # Email goes to the shim's outbox, never to anyone: a dummy key and a local address.
 RESEND_API_KEY=re_test RESEND_BASE_URL=http://127.0.0.1:54321/resend RESEND_FROM_EMAIL="Test <test@test.local>" FEEDBACK_EXTRA_RECIPIENTS=intake@test.local \
 ANTHROPIC_API_KEY=test ANTHROPIC_BASE_URL=http://127.0.0.1:54321/anthropic \
+NODE_OPTIONS="--import $here/fake-youtube.mjs" \
 node "$root/node_modules/next/dist/bin/next" start -p 3043 >"$LOGS"/p43-next.log 2>&1 &
 for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:3043/login && curl -s -o /dev/null http://127.0.0.1:3100/ && break; sleep 0.5; done
-for suite in ${SUITES:-parity bookings edits admin writes}; do node "$here/$suite.mjs"; done
+for suite in ${SUITES:-parity bookings edits admin videos writes}; do node "$here/$suite.mjs"; done

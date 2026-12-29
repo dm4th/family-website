@@ -3,8 +3,10 @@
 /**
  * How-To Videos: the gated write path (PRD 41, slice 1).
  *
- * Same shape as contacts and reminders: authenticate, refuse guests (RLS
- * refuses them too), validate, write, `recordRevision`. Two things are new:
+ * A pasted link is saved by the database's own rules, which a member's agent
+ * shares (PRD 47 s2, src/lib/property-changes.ts). The rest: authenticate, refuse
+ * guests (RLS refuses them too), validate, write, `recordRevision`. Two things
+ * are particular to videos:
  *
  *   * Site uploads. `startVideoUpload` opens a resumable upload session on the
  *     family YouTube channel with the server-held token and hands the browser
@@ -21,6 +23,7 @@ import { headers } from "next/headers";
 
 import { createClient } from "@/lib/supabase/server";
 import { resolveViewer } from "@/lib/guest";
+import { saveChange } from "@/lib/property-changes";
 import { recordRevision } from "@/lib/revisions";
 import {
   MAX_UPLOAD_BYTES,
@@ -115,6 +118,7 @@ async function nextSortOrder(
   return ((data?.sort_order as number | undefined) ?? -1) + 1;
 }
 
+/** A clip just uploaded to the family channel, onto the page. */
 async function insertVideo(opts: {
   supabase: Awaited<ReturnType<typeof createClient>>;
   userId: string;
@@ -179,22 +183,22 @@ export async function addVideoByLink(
       message: "That doesn't look like a YouTube video link. Copy it from the Share button on YouTube.",
     };
   }
-  const fields = readTitleAndDescription(formData);
-  if ("error" in fields) return { status: "error", message: fields.error };
-
-  const saved = await insertVideo({
-    supabase: member.supabase,
-    userId: member.userId,
-    propertyId,
-    youtubeId,
-    ...fields,
-    // A pasted link is to a video that already exists and (we assume) plays.
-    processingStatus: "ready",
-  });
+  const title = readText(formData, "title");
+  const saved = await saveChange(
+    member.supabase,
+    "add_property_video",
+    {
+      property_id: propertyId,
+      youtube_id: youtubeId,
+      title,
+      description: readText(formData, "description"),
+    },
+    "Couldn't save the video. Please try again.",
+  );
   if (!saved.ok) return { status: "error", message: saved.message };
 
   revalidateVideos(propertySlug);
-  return { status: "saved", message: `Added "${fields.title}".` };
+  return { status: "saved", message: `Added "${title}".` };
 }
 
 // ---- Upload through the site --------------------------------------------------

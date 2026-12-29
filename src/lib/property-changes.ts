@@ -1,5 +1,5 @@
-// Contacts, reminders, feedback, invitations and a property's status, from the
-// site and from a member's agent (PRD 43 s2b, s3).
+// Contacts, reminders, feedback, invitations, a property's status and videos by
+// link, from the site and from a member's agent (PRD 43 s2b, s3; PRD 47 s2).
 //
 // The rules live in one place, the database: who may, what's required, the row
 // and its history entry. A page calls them through save_change(); an agent
@@ -37,7 +37,8 @@ export async function saveChange(
     // Every role the invitation form offers, not only members.
     | "invite_member"
     | "invite_guest"
-    | "set_property_status",
+    | "set_property_status"
+    | "add_property_video",
   args: Record<string, string | null | Record<string, unknown>>,
   failed: string,
 ): Promise<SaveResult> {
