@@ -11,6 +11,7 @@ import {
   index,
   integer,
   jsonb,
+  smallint,
   pgSchema,
   pgTable,
   primaryKey,
@@ -968,6 +969,7 @@ export type NewPropertyReminder = typeof propertyReminders.$inferInsert;
 // ----------------------------------------------------------------------------
 export type VideoProcessingStatus = "processing" | "ready" | "failed";
 export type VideoTranscriptSource = "auto" | "manual";
+export type CaptionsStatus = "waiting" | "review" | "other_channel";
 export type VideoSummaryStatus = "none" | "proposed" | "approved";
 export type VideoTimingTag =
   | "arrival"
@@ -994,6 +996,9 @@ export const propertyVideos = pgTable(
       .default("ready"),
     transcript: text("transcript"),
     transcriptSource: text("transcript_source").$type<VideoTranscriptSource>(),
+    captionsStatus: text("captions_status").$type<CaptionsStatus>(),
+    captionsChecks: smallint("captions_checks").notNull().default(0),
+    captionsCheckedAt: timestamp("captions_checked_at", { withTimezone: true }),
     summary: text("summary"),
     steps: jsonb("steps").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     timingTags: text("timing_tags")

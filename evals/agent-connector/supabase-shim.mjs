@@ -17,6 +17,31 @@ let refuse = null; // an address the mail service turns away until the outbox is
 let suggestion = null;
 let prompts = [];
 let youtube = []; // what the site asked YouTube, or anyone else outside
+// The family channel (PRD 41 s2b): what Google's API holds, and what it was asked.
+let channel = {};
+let google = [];
+function answerAsGoogle(asked, req, res, json) {
+  const url = new URL(asked), id = url.searchParams.get("videoId") ?? url.searchParams.get("id");
+  google.push({ method: req.method, at: url.origin + url.pathname, query: url.search, bearer: req.headers.authorization ?? null });
+  req.resume();
+  const { scopes = [], videos = {}, tracks = {}, files = {}, trouble } = channel;
+  if (trouble && url.pathname.startsWith("/youtube/v3/captions")) {
+    if (trouble === "move") { res.writeHead(302, { location: "http://127.0.0.1:54321/__outside/" + encodeURIComponent("https://elsewhere.test/") }); return res.end(); }
+    if (trouble === "huge") { res.writeHead(200); return res.end("x".repeat(2_100_000)); }
+    return json(trouble, { error: { code: trouble } });
+  }
+  // Good for no time at all, so the site asks again and sees what changed here.
+  if (url.pathname === "/token") return json(200, { access_token: "test-access", expires_in: 0, scope: scopes.join(" ") });
+  if (url.pathname === "/youtube/v3/channels") return json(200, { items: [{ id: "UCtest-family", snippet: { title: "Test Family" } }] });
+  if (url.pathname === "/youtube/v3/videos") {
+    return json(200, { items: videos[id] ? [{ snippet: { channelId: videos[id], title: "x" }, status: { privacyStatus: "unlisted", uploadStatus: "processed" } }] : [] });
+  }
+  if (url.pathname === "/youtube/v3/captions") return json(200, { items: tracks[id] ?? [] });
+  const file = files[decodeURIComponent(url.pathname.slice("/youtube/v3/captions/".length))];
+  if (file === undefined) return json(404, { error: { code: 404 } });
+  res.writeHead(200, { "content-type": "application/octet-stream" });
+  res.end(file);
+}
 const claims = (req) => {
   try {
     return JSON.parse(Buffer.from((req.headers.authorization ?? "").split(".")[1], "base64url"));
@@ -28,6 +53,7 @@ const claims = (req) => {
 // fake-youtube.mjs). What it answers goes by the start of the video's id.
 function answerAsYouTube(url, req, res, json) {
   const asked = decodeURIComponent(url.pathname.slice("/__outside/".length)) + url.search;
+  if (/^https:\/\/[a-z0-9]+\.googleapis\.com\//.test(asked)) return answerAsGoogle(asked, req, res, json);
   youtube.push({ asked, method: req.method, headers: Object.keys(req.headers) });
   const id = new URL(asked).searchParams.get("url")?.split("v=")[1] ?? "";
   const about = (more) => ({ type: "video", version: "1.0", provider_name: "YouTube", title: `Clip ${id}`, author_name: "Test Channel", html: "<iframe></iframe>", ...more });
@@ -141,6 +167,17 @@ http
       });
     }
     if (url.pathname.startsWith("/__outside/")) return answerAsYouTube(url, req, res, json);
+    if (url.pathname === "/__google") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        if (body) channel = JSON.parse(body);
+        const asked = google;
+        google = [];
+        json(200, asked);
+      });
+      return;
+    }
     if (url.pathname === "/__youtube") {
       const asked = youtube;
       youtube = [];

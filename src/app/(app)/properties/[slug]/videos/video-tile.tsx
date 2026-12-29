@@ -33,6 +33,8 @@ import {
   type VideoFormState,
 } from "./actions";
 
+import { fetchVideoCaptions } from "./captions-actions";
+import type { CaptionsStatus } from "@/lib/db/schema";
 import { VideoSteps, type VideoStepsData } from "./video-steps";
 
 export type VideoTileData = {
@@ -42,6 +44,14 @@ export type VideoTileData = {
   description: string | null;
   processingStatus: "processing" | "ready" | "failed";
   transcript: string | null;
+  /** The transcript is YouTube's captions, as fetched. */
+  fromCaptions: boolean;
+  /** For members, when the site could fetch the missing transcript. */
+  captions: {
+    checkNow: boolean;
+    status: CaptionsStatus | null;
+    stillChecking: boolean;
+  } | null;
   /** Null for a guest when nothing is approved. */
   steps: VideoStepsData | null;
 };
@@ -326,6 +336,21 @@ function EditForm({
   );
 }
 
+function captionsMessage({ status, stillChecking }: NonNullable<VideoTileData["captions"]>): string {
+  if (status === "other_channel") {
+    return "This video isn't on the family channel, so its transcript has to be pasted.";
+  }
+  if (status === "review") {
+    return "YouTube's captions are ready, but something in them sounds like a code or an address. Look them over before they're saved.";
+  }
+  if (status === "waiting" && !stillChecking) {
+    return "YouTube doesn't seem to have captions for this video. You can paste a transcript instead.";
+  }
+  return status === "waiting"
+    ? "YouTube hasn't finished the captions yet. The site checks again when someone visits, or you can paste a transcript."
+    : "For videos on the family channel, the site fetches YouTube's captions. You can also paste a transcript.";
+}
+
 /**
  * The transcript, readable by everyone who can see the video, with a paste box
  * for members. It works the same for any video, whichever channel it's on.
@@ -354,6 +379,42 @@ function TranscriptBlock({
     { status: "idle" },
   );
 
+  // One look at YouTube per visit, if one is due. The server decides.
+  const checkNow = canEdit && video.captions?.checkNow === true;
+  useEffect(() => {
+    if (!checkNow) return;
+    let cancelled = false;
+    fetchVideoCaptions(video.id, propertySlug, false)
+      .then((r) => {
+        if (!cancelled && r.status !== "off" && r.status !== "not_now") router.refresh();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [checkNow, video.id, propertySlug, router]);
+
+  const [fetched, setFetched] = useState<string | null>(null);
+  const [captionsNote, setCaptionsNote] = useState<string | null>(null);
+  const [asking, startAsking] = useTransition();
+  function askYouTube() {
+    setCaptionsNote(null);
+    startAsking(async () => {
+      try {
+        const r = await fetchVideoCaptions(video.id, propertySlug, true);
+        if (r.status === "review" && r.text) setFetched(r.text);
+        else if (r.status === "error") setCaptionsNote(r.message);
+        else if (r.status === "off") setCaptionsNote("Fetching transcripts isn't set up on this site yet.");
+        else {
+          if (r.status === "waiting") setCaptionsNote("No captions on YouTube yet.");
+          router.refresh();
+        }
+      } catch {
+        setCaptionsNote("That didn't go through. Please try again.");
+      }
+    });
+  }
+
   if (!video.transcript && !canEdit) return null;
 
   return (
@@ -367,8 +428,27 @@ function TranscriptBlock({
         {editing || !video.transcript ? (
           canEdit && (
             <form action={action} className="flex flex-col gap-3">
+              {video.captions && (
+                <div className="flex flex-col items-start gap-2">
+                  <p className="text-foreground-muted">
+                    {fetched
+                      ? "These are YouTube's captions. Take out any codes or addresses, then save."
+                      : captionsMessage(video.captions)}
+                  </p>
+                  {!fetched && video.captions.status !== "other_channel" && (
+                    <Button type="button" size="sm" variant="outline" disabled={asking || pending} onClick={askYouTube}>
+                      {asking
+                        ? "Asking YouTube…"
+                        : video.captions.status === "review"
+                          ? "Review the Captions"
+                          : "Check YouTube Now"}
+                    </Button>
+                  )}
+                  <FormStatus tone={captionsNote ? "error" : null}>{captionsNote}</FormStatus>
+                </div>
+              )}
               <Label htmlFor={`video-${video.id}-transcript`}>
-                Paste the transcript
+                {fetched ? "The transcript" : "Paste the transcript"}
               </Label>
               <p className="text-xs text-foreground-subtle">
                 On a computer, open the video on YouTube, open its description,
@@ -380,7 +460,8 @@ function TranscriptBlock({
                 id={`video-${video.id}-transcript`}
                 name="transcript"
                 rows={8}
-                defaultValue={video.transcript ?? ""}
+                key={fetched ? "fetched" : "typed"}
+                defaultValue={fetched ?? video.transcript ?? ""}
                 disabled={pending}
               />
               <FormStatus tone={state.status === "error" ? "error" : null}>
@@ -409,6 +490,11 @@ function TranscriptBlock({
             <p className="max-h-80 overflow-y-auto whitespace-pre-wrap leading-relaxed text-foreground-muted">
               {video.transcript}
             </p>
+            {video.fromCaptions && (
+              <p className="text-xs text-foreground-subtle">
+                From YouTube&apos;s captions, so some words may be wrong.
+              </p>
+            )}
             {canEdit && (
               <div>
                 <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>

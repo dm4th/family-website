@@ -22,6 +22,8 @@ export type ReviewNote =
   | { kind: WarningKind; quote: string };
 export type WarningKind = "code" | "address" | "instructions";
 
+/** The database has the same limit. */
+export const TRANSCRIPT_MAX = 200_000;
 export const SUMMARY_MAX = 1000;
 export const STEP_MAX = 500;
 export const STEPS_MAX = 40;

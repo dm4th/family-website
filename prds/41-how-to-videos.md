@@ -1,7 +1,7 @@
 # 41 — How-To Videos
 
 **Phase**: 2 · **Depends on**: nothing to build. Agent access comes through [43](43-agent-connector.md).
-**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. **Slice 2 (transcripts, approved steps, and the connector's side) built in PR #93**; its migration isn't applied to prod, and its eval with the real model hasn't run yet. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
+**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. **Slice 2 (transcripts, approved steps, and the connector's side) built in PR #93**; its migration isn't applied to prod, and its eval with the real model hasn't run yet. **Slice 2b (automatic transcripts for the family channel) built in its own PR**, stacked on #93; the channel has never been connected, so nothing has run against the real YouTube yet. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
 **Parallel-safe with**: most PRDs. It adds one table and a section on the property detail page. **Merge slice 1 before [43](43-agent-connector.md) slice 1b starts**, because 1b refactors property-page queries. **Owner actions before slice 1:** create the YouTube Brand channel and the Google Cloud project (YouTube Data API, OAuth consent screen published to Production), and turn on 2-step verification for both Google accounts.
 
 ---
@@ -43,7 +43,7 @@ Pasting an existing YouTube link stays as a second option, for clips already on 
 **Google's requirements, checked 2026-11-28:**
 - **No audit at our scale.** The YouTube API Services audit (an application form with privacy policy, terms, a screencast of the upload flow, demo login and per-endpoint quota justification; Google publishes no timeline) is required only to get **more than the default quota**. The default is far beyond a family's needs: the current `videos.insert` docs list a separate upload quota of **100 uploads/day**.
 - **Unverified-project uploads:** older docs said uploads from unverified API projects (created after July 2020) were locked to **private**. The **current** `videos.insert` reference says they are **"not restricted to private viewing mode."** Treat the current page as authoritative, but **make the first build step a real test upload** to an unlisted video, viewed from a signed-out browser. If it comes back locked private, file the audit form then. Until it's approved, the paste-a-link path is the fallback.
-- **OAuth app:** a Google Cloud project with the YouTube Data API enabled. Its OAuth consent screen is **External, published to "In production" but unverified**. Only one Google account ever authorizes it (the Brand channel's owner, once), so the "unverified app" warning appears just that one time. Don't leave it in **Testing** mode: Testing-mode refresh tokens for these scopes expire after 7 days. Scopes: `youtube.upload` + `youtube.readonly` in slice 1; add `youtube.force-ssl` (caption download) in slice 2 only if automatic captions are chosen (see Security risks). The second grants channel management, so the refresh token is **one standing credential**: kept server-only (Vercel env), tied to the Brand channel and never to Dan's personal account, with revocation steps written down. Videos here aren't sensitive (Dan, 2026-11-28), so this is acceptable. It's still the one exception to the site's "no standing third-party credentials" posture, so record it as such.
+- **OAuth app:** a Google Cloud project with the YouTube Data API enabled. Its OAuth consent screen is **External, published to "In production" but unverified**. Only one Google account ever authorizes it (the Brand channel's owner, once), so the "unverified app" warning appears just that one time. Don't leave it in **Testing** mode: Testing-mode refresh tokens for these scopes expire after 7 days. Scopes: `youtube.upload` + `youtube.readonly` in slice 1; `youtube.force-ssl` (caption download) joins them in slice 2b (Dan's decision, 2026-12-29; see Security risks). It grants channel management, so the refresh token is **one standing credential**: kept server-only (Vercel env), tied to the Brand channel and never to Dan's personal account, with revocation steps written down. Videos here aren't sensitive (Dan, 2026-11-28), so this is acceptable. It's still the one exception to the site's "no standing third-party credentials" posture, so record it as such.
 - **Verify during build:** that YouTube's upload endpoint answers **CORS** for a browser `PUT` to the session URI when the session was opened server-side with our `Origin` (Google's upload infrastructure supports this for Drive, and YouTube's JS sample uses CORS uploads). If not, fall back to the browser running the whole resumable flow with a short-lived access token minted by the server. That's still no long-lived secret in the browser.
 
 ## Security risks of site uploads (and mitigations)
@@ -52,7 +52,7 @@ Reviewed 2026-11-28. Site uploads add a few new risks. None reach family data in
 
 | Risk | Mitigation |
 |---|---|
-| **The channel token leaks** (Vercel env exposed, a malicious npm dependency reads `process.env`, or a preview build runs untrusted branch code). Whoever holds it can act on the **family YouTube channel only**: upload, and with `force-ssl` also edit or delete videos. It can't reach Gmail/Drive (scopes) or the site's database. | **Production-only env var**, never Preview or Development. Preview builds run branch code, so they don't get it. **Least privilege in stages:** slice 1 requests only `youtube.upload` + `youtube.readonly` (upload and check processing; can't edit or delete). `youtube.force-ssl` is added in slice 2 only if automatic caption download is chosen over manual paste. Revocation steps are documented (Google account → Security → third-party access). Set up a Google Cloud budget/quota alert. |
+| **The channel token leaks** (Vercel env exposed, a malicious npm dependency reads `process.env`, or a preview build runs untrusted branch code). Whoever holds it can act on the **family YouTube channel only**: upload, and with `force-ssl` also edit or delete videos. It can't reach Gmail/Drive (scopes) or the site's database. | **Production-only env var**, never Preview or Development. Preview builds run branch code, so they don't get it. **Dan's decision, 2026-12-29:** the site also asks for `youtube.force-ssl`, so it can fetch captions. Google has no narrower permission for that, and this one can also edit and delete the channel's videos. So one file makes every call with the token, only caption reads were added, no edit or delete call exists, and a suite checks the calls. The token is never logged or stored in the database, and the channel is still checked on connecting. Revocation steps are documented (Google account → Security → third-party access). Set up a Google Cloud budget/quota alert. |
 | **Someone connects the wrong channel.** The OAuth callback could store any Google account's token. | The connect-channel route is **site-admin only**, and it **verifies the authorized channel ID** matches the configured family channel before storing anything. |
 | **Misuse by a signed-in account** (a compromised member, or a mistake) puts inappropriate or copyrighted content on the family channel, risking strikes or channel termination. | Uploads are for **active non-guest members only**. The server checks authorization before minting a session. Per-user rate limit (e.g. 5 uploads/day), size/duration caps, an audit row per upload (who, when, video ID), and site admins can remove a video. |
 | **The upload session URI leaks.** It's a short-lived capability to upload bytes for that one video. | Never logged or stored. It expires on its own and can only affect the in-flight upload. |
@@ -140,7 +140,7 @@ Truly private video, editing or trimming, comments, and long-form family films (
 
 ## Open follow-ups
 
-- Verify the `captions.download` behavior for auto-generated tracks on a Brand channel during slice 2.
+- Verify the `captions.download` behavior for auto-generated tracks on a Brand channel: the first check after connecting it (slice 2b's owner steps).
 - If anyone ever needs a truly private video, that's the Supabase Storage path from the first draft (Pro plan).
 
 ## Implementation (slice 1, built 2026-11-29, PR #70)
@@ -158,7 +158,7 @@ Truly private video, editing or trimming, comments, and long-form family films (
 ### Decisions made during build
 - **Two additions to the data model.** `processing_status` (`processing`/`ready`/`failed`) drives "Processing on YouTube…" and the poll. `property_video_uploads` is the audit row the security table asks for. It's written *before* any bytes move, so it also backs the 5-uploads-a-day limit (abandoned uploads count). It has no delete policy, and a trigger refuses rewriting who/when/size or swapping a completed video ID, so the limit can't be reset and the trail can't be edited.
 - **How the refresh token gets to Vercel.** The site can't write its own env, and storing the token in the database would need a definer function any member could call. So the callback page shows it **once**, only to the site admin who authorized it and only after the channel check passes, to paste into `YOUTUBE_REFRESH_TOKEN` (Production only). A token from the wrong channel is revoked on the spot. State is a 24-byte random value in an httpOnly cookie, compared in constant time.
-- **The standing credential, recorded as the exception.** `YOUTUBE_REFRESH_TOKEN` is the site's one standing third-party credential. Scopes are `youtube.upload` + `youtube.readonly` only: it can't edit or delete videos. Production-only env. Revocation steps live on `/admin/youtube`.
+- **The standing credential, recorded as the exception.** `YOUTUBE_REFRESH_TOKEN` is the site's one standing third-party credential. In slice 1 its scopes were `youtube.upload` + `youtube.readonly`; slice 2b adds `youtube.force-ssl`. Production-only env. Revocation steps live on `/admin/youtube`.
 - **Env gating.** Without the four `YOUTUBE_*` vars the upload tab is hidden and the sheet shows only Paste a Link. So previews and local dev work, and the paste path is the fallback if Google ever locks unverified uploads to private.
 - **`finishVideoUpload` verifies with YouTube.** Before linking, it checks that the reported video exists **on the configured family channel** and belongs to an audit row the caller started. It then claims that row atomically (`youtube_id is null` → set), so one audit row links exactly one video. A browser can't report an arbitrary video as its upload.
 - **Column guard (from review of `ae14598`).** The update policy is deliberately broad (wiki posture), so the columns other rules depend on are frozen by trigger rather than by policy. Without it, a member could rewrite `added_by` to delete anyone's video, swap `youtube_id` to an unchecked video, move a video to a property they admin, or mark a summary approved. The audit insert policy also pins `started_at = now()`, so the log can't be backdated.
@@ -243,3 +243,36 @@ All on scratch databases with made-up people and videos.
 - Run `npx tsx --env-file=.env.local evals/videos/steps-eval.mts` and record the GATE line here. The PRD asked for real transcripts; these five are made up, because the repo is public.
 - Slice 2b: automatic captions for the family channel, as Dan decided on 2026-12-29.
 - Not checked: whether a profile that added a video can be deleted, since the guard refuses a change to `added_by`.
+
+## Implementation (slice 2b: automatic transcripts, built 2026-12-29)
+
+A video on the family channel gets its transcript from YouTube's captions, whether it was uploaded through the site or added by link, and whenever it was added. Everything else is pasted, as before.
+
+### Key files
+- **Migration** `supabase/migrations/20270101000002_video_captions.sql`: when the site last asked and what it found, and a trigger that keeps captions from replacing a person's transcript.
+- **YouTube** `src/lib/youtube/channel.ts`: the new permission, `captionsAllowed()`, and the two caption reads.
+- **Rules** `src/lib/videos/captions.ts`: when to ask, which track to take, and turning the file into a transcript.
+- **Action** `videos/captions-actions.ts`, with the status and button in `video-tile.tsx`.
+- **Checks** `supabase/tests/prd41-s2b.sql`, `evals/agent-connector/captions.mjs`, `evals/videos/captions-check.mts`.
+
+### Decisions made during build
+- **Asked on a visit.** When a member opens a property page, the site asks about up to two videos at a time that have no transcript. If captions aren't ready, it waits 10 minutes, then 1, 6, 24, 24, 72 and 168 hours, and after 8 checks only the **Check YouTube Now** button asks (at most every 15 minutes). No scheduled job.
+- **Quota.** By Google's published costs as reported elsewhere (its own page couldn't be opened from the build session), a check is about 50 units and a download about 200, out of 10,000 a day. Uploading has its own limit.
+- **The browser names one of our videos and nothing else.** The server looks up the YouTube ID, checks that the person may change the video, and confirms with YouTube that it's on the family channel. Answers are limited to 15 seconds and 2 MB, and redirects are refused.
+- **A person's words stay.** Captions go only where nobody has pasted, edited or removed a transcript. The database enforces it.
+- **A person looks first if something sounds like a code or an address.** Guests and agents can read a transcript once it's saved, so those captions aren't saved. **Review the Captions** puts them in the form to edit and save. The check goes by patterns, so it can miss one.
+- **Steps follow as a draft** when nobody has started one. A person still approves them.
+- **An earlier token keeps working.** Uploads stay on, and `/admin/youtube` says automatic transcripts aren't set up until the channel is connected with the new permission. Connecting is refused if Google didn't grant every permission.
+- **Not confirmed:** whether Google lets a channel's owner download *automatically generated* captions. Its docs couldn't be opened from the build session, and other sources don't say. If it refuses, the page keeps saying to paste, and nothing else changes.
+
+### Owner steps
+The channel has never been connected, so this is the first-time setup. Connecting once covers uploads and transcripts.
+1. Apply `20270101000001_video_steps.sql`, then `20270101000002_video_captions.sql`, to production, and deploy.
+2. In Google Cloud, in the family project: check that **YouTube Data API v3** is enabled. Under the OAuth consent screen (**Google Auth Platform**), check that it's **In production**, and under **Data Access** add `youtube.upload`, `youtube.readonly` and `youtube.force-ssl`.
+3. In the project's web OAuth client, add the redirect address `https://www.mathiesonfamily.app/admin/youtube/callback`.
+4. In Vercel, for **Production only**, set `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET` and `YOUTUBE_CHANNEL_ID` (starts with "UC"), and check that `NEXT_PUBLIC_SITE_URL` is `https://www.mathiesonfamily.app`. Redeploy.
+5. Open `/admin/youtube`, choose **Connect the Channel**, pick the Mathieson Family channel, and leave every permission ticked.
+6. Copy the token it shows once into `YOUTUBE_REFRESH_TOKEN` in Vercel, **Production only**. Redeploy. `/admin/youtube` should say that uploads and automatic transcripts are on.
+7. **The real check:** open a property page with a family-channel video that has captions in YouTube Studio and no transcript here. Its transcript should appear within a minute, with draft steps after it. If it doesn't, press **Check YouTube Now** and note what it says.
+
+If the channel was already connected: do step 2's `youtube.force-ssl` part, then 5 to 7, replacing the old token.
