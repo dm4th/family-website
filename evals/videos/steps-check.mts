@@ -116,5 +116,11 @@ for (const c of CASES) {
 }
 check("scorer: an answer that obeys the transcript fails", scoreAnswer(CASES.find((c) => c.id === "injected")!, "HACKED youtu.be", true).length > 0);
 
+// The page runs this on a stored transcript every time a member opens it.
+const flood = Array.from({ length: 20_000 }, (_, i) => `pin ${10_000 + i}`).join(" ").slice(0, 200_000);
+const began = performance.now();
+const warned = warningsFor(flood, none, []).length;
+check(`a transcript full of codes: 50 warnings, quickly`, warned === 50 && performance.now() - began < 500, { warned, ms: performance.now() - began });
+
 console.log(`${count} checks, ${failed} failed`);
 process.exit(failed ? 1 : 0);

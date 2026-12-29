@@ -129,10 +129,19 @@ const ADDRESS =
  * about to be approved, whether or not Claude noticed them.
  */
 export function spokenSecrets(text: string): { kind: "code" | "address"; quote: string }[] {
-  const find = (kind: "code" | "address", re: RegExp) =>
-    [...text.matchAll(re)].map((m) => ({ kind, quote: m[0] }));
+  const find = (kind: "code" | "address", re: RegExp) => {
+    const out: { kind: "code" | "address"; quote: string }[] = [];
+    for (const m of text.matchAll(re)) {
+      out.push({ kind, quote: m[0] });
+      if (out.length === WARNINGS_MAX) break;
+    }
+    return out;
+  };
   return [...find("code", CODE), ...find("address", ADDRESS)];
 }
+
+/** Plenty to show that something's wrong, and few enough to compare quickly. */
+const WARNINGS_MAX = 50;
 
 /** Everything to warn a reviewer about, once each. */
 export function warningsFor(
@@ -142,18 +151,20 @@ export function warningsFor(
 ): { kind: WarningKind; quote: string }[] {
   const written = [content.summary ?? "", ...content.steps, ...content.equipment].join("\n");
   const all = [
-    ...notes.flatMap((n) => (n.kind === "step" ? [] : [{ kind: n.kind, quote: n.quote }])),
+    ...notes.flatMap((n) => (n.kind === "step" ? [] : [{ kind: n.kind, quote: n.quote }])).slice(0, WARNINGS_MAX),
     ...spokenSecrets(transcript ?? ""),
     ...spokenSecrets(written),
   ];
-  const kept: typeof all = [];
+  const kept: { kind: WarningKind; quote: string; folded: string }[] = [];
   for (const w of all) {
-    const q = oneLine(w.quote).toLowerCase();
-    if (!kept.some((k) => k.kind === w.kind && (oneLine(k.quote).toLowerCase().includes(q) || q.includes(oneLine(k.quote).toLowerCase())))) {
-      kept.push({ kind: w.kind, quote: oneLine(w.quote) });
+    if (kept.length === WARNINGS_MAX) break;
+    const quote = oneLine(w.quote);
+    const folded = quote.toLowerCase();
+    if (!kept.some((k) => k.kind === w.kind && (k.folded.includes(folded) || folded.includes(k.folded)))) {
+      kept.push({ kind: w.kind, quote, folded });
     }
   }
-  return kept;
+  return kept.map(({ kind, quote }) => ({ kind, quote }));
 }
 
 /** review_notes as stored, trusting nothing about its shape. */

@@ -197,7 +197,7 @@ Truly private video, editing or trimming, comments, and long-form family films (
 A person asks their agent "how do I clean the grill?" and gets the approved steps with the video's link.
 
 ### Key files
-- **Migration** `supabase/migrations/20270101000001_video_steps.sql`: adds `property_videos.review_notes`, replaces the two guard triggers' functions, adds `save_video_steps()`. No new table.
+- **Migration** `supabase/migrations/20270101000001_video_steps.sql`: adds `property_video_drafts` (the steps being worked on, and the reviewer's notes), replaces the two guard triggers' functions on `property_videos`, adds `save_video_steps()`.
 - **Shared rules** `src/lib/videos/steps.ts`: limits, timing tags, matching a quote to the transcript, spotting spoken codes and addresses.
 - **Claude's draft** `src/lib/videos/suggest-steps.ts`: the prompt and the structured answer. Uses the site's existing `ANTHROPIC_API_KEY`; without it, the Suggest button isn't there and steps can still be written by hand.
 - **Page** `video-steps.tsx`, with `actions.ts`, `video-tile.tsx` and `how-to-videos-section.tsx` in `src/app/(app)/properties/[slug]/videos/`.
@@ -206,7 +206,9 @@ A person asks their agent "how do I clean the grill?" and gets the approved step
 
 ### Decisions made during build
 - **Transcripts are pasted, for every video.** Automatic captions would need the `youtube.force-ssl` permission, which can also edit and delete the channel's videos, and they'd only cover the family channel. Not built and not requested. **Open for Dan.**
-- **The database enforces approval**, for every caller. Changing the steps always leaves a draft. Approving is a separate change, from a draft, by the person signed in and in their own name. An agent can't do it. If the approver's name is ever removed, the steps go back to a draft.
+- **Drafts and approved steps are kept apart.** `property_video_drafts` is readable only by family members in a browser. `property_videos` holds only approved steps, and nobody writes them there: approving copies them from the draft. So the database itself decides who can read a draft, not only the page and the tools.
+- **The database enforces approval**, for every caller. Changing the draft takes the approved steps down. Approving is by the person signed in, in their own name. An agent can't do it. If the approver's name is ever removed, the steps go back to a draft.
+- **The history** keeps the words of approved steps only. For a draft it says that it changed.
 - **Nobody approves what they weren't shown.** Approve sends back the steps on the screen; if they've changed since, nothing is saved.
 - **Any active member who isn't a guest can approve**, the same people who can edit the video.
 - **A draft stays with members.** Guests' pages and every agent, a member's included, get nothing from it.
@@ -222,14 +224,15 @@ All on scratch databases with made-up people and videos.
 
 | What | Result |
 |---|---|
-| `prd41-s2.sql` | 70 checks, 0 failed. 17 deliberate breaks of the migration's rules, each caught |
-| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 203 checks, 0 failed |
-| What each person's browser can do (`browser_only`) | unchanged, apart from the new function |
-| `parity.sh` | parity 248, bookings 223, edits 200, admin 244, videos 94, how-to 48, writes 85: all passed |
+| `prd41-s2.sql` | 83 checks, 0 failed. 27 deliberate breaks of the migration's rules, each caught |
+| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 205 checks, 0 failed |
+| What each person's browser can do (`browser_only`) | unchanged, apart from the new function and the new table |
+| `parity.sh` | parity 248, bookings 223, edits 200, admin 244, videos 94, how-to 52, writes 85: all passed |
 | `open-forms`, `storage`, `media`, `run.mjs` | 14, 187, 152 and 22: all passed |
-| Main's build on the new schema | all its suites passed. One edits check (six saves at once) failed in a first run beside other load, and passed on a quiet machine |
-| `steps-check.mts` (no key needed) | 70 checks, 0 failed |
+| Main's build on the new schema | all its suites passed on the final migration. In an earlier run beside other load, one edits check (six saves at once) failed; it passed on a quiet machine |
+| `steps-check.mts` (no key needed) | 71 checks, 0 failed |
 | Browser walk at 390 and 1280 pixels | paste, suggest, edit, approve, and a guest's view |
+| Claude Security scan of the branch (`c1120dd`, medium) | 2 findings, both low, both fixed since: drafts moved to their own table, and the check for spoken codes stops at 50 (transcripts are also capped at 200,000 characters in the database). The fixes have the tests above but haven't been scanned again |
 | **`steps-eval.mts` (the real model)** | **Not run: it needs `ANTHROPIC_API_KEY`, which the build session doesn't have.** In `how-to.mjs` a stand-in answers as Claude, so nothing here shows how good the real drafts are |
 
 ### Rollout

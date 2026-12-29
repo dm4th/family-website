@@ -602,7 +602,7 @@ export async function suggestVideoSteps(
 
   const { data: video } = await supabase
     .from("property_videos")
-    .select("title, transcript, summary, steps, timing_tags, equipment")
+    .select("title, transcript, draft:property_video_drafts(summary, steps, timing_tags, equipment)")
     .eq("id", videoId)
     .maybeSingle();
   if (!video) return { ok: false, message: "Video not found." };
@@ -613,11 +613,11 @@ export async function suggestVideoSteps(
   if (!suggestion.ok) return suggestion;
 
   // It takes a while: if someone wrote steps meanwhile, theirs stay.
-  const was: VideoSteps = {
-    summary: video.summary,
-    steps: video.steps,
-    timing_tags: video.timing_tags,
-    equipment: video.equipment,
+  const was = (video.draft as unknown as VideoSteps | null) ?? {
+    summary: null,
+    steps: [],
+    timing_tags: [],
+    equipment: [],
   };
   const saved = await storeSteps(supabase, videoId, was, suggestion.content, false, suggestion.notes);
   if (saved.ok) revalidateVideos(propertySlug);

@@ -96,6 +96,7 @@ insert into storage.objects (bucket_id, name, owner) values ('intake', 'p43/note
 insert into public.feedback (message, created_by) values ('More shade', pg_temp.id('1', 1)), ('A towel rail', pg_temp.id('1', 3));
 insert into public.revisions (entity_type, entity_id, changed_by, diff) values ('property', pg_temp.id('2', 1), pg_temp.id('1', 1), '{}');
 insert into public.property_video_uploads (user_id, title, file_size) values (pg_temp.id('1', 1), 'Uploading', 1);
+insert into public.property_video_drafts (video_id, summary) values (pg_temp.id('9', 2), 'A draft');
 insert into public.trust_categories (id, name) values (pg_temp.id('f', 2), 'Deeds');
 insert into public.trust_document_access (document_id, profile_id) values (pg_temp.id('d', 1), pg_temp.id('1', 3));
 insert into public.trust_document_pages (document_id, page_number, text) values (pg_temp.id('d', 1), 1, 'Page one');

@@ -41,7 +41,7 @@ async function act(n, name, args, fields) {
   try { return JSON.parse(found[0].endsWith("}") ? found[0] : `${found[0]}}`); } catch { return { http: res.status, text: text.slice(0, 500) }; }
 }
 const page = async (n, slug = SLUG) => (await (await fetch(`${BASE}/properties/${slug}`, { headers: { cookie: cookie(n) } })).text()).replace(/\\"/g, '"');
-const state = () => JSON.parse(sql(`select jsonb_build_object('summary', summary, 'steps', steps, 'timing_tags', timing_tags, 'equipment', equipment, 'status', summary_status, 'by', approved_by, 'notes', review_notes) from property_videos where id = '${GRILL}'`));
+const state = () => JSON.parse(sql(`select jsonb_build_object('summary', d.summary, 'steps', d.steps, 'timing_tags', d.timing_tags, 'equipment', d.equipment, 'status', v.summary_status, 'by', v.approved_by, 'notes', d.review_notes) from property_videos v join property_video_drafts d on d.video_id = v.id where v.id = '${GRILL}'`));
 const shown = () => { const { summary, steps, timing_tags, equipment } = state(); return { summary, steps, timing_tags, equipment }; };
 const claude = async (reply) => (await fetch(`${SUPABASE}/__claude`, { method: "POST", body: JSON.stringify(reply) })).json();
 
@@ -97,6 +97,14 @@ check(html.includes("Cleaning the grill") && !DRAFT.test(html) && !/sounds like 
 for (const n of [MEMBER, ADMIN, GUEST]) {
   const all = [await call(n, "get_property", { property: SLUG }), await ask(n, "grill"), await ask(n, "polish lid"), await call(n, "get_video_transcript", { video_id: GRILL })];
   check(all.every((a) => !a.isError && !DRAFT.test(a.text)), `person ${n}'s agent gets nothing from the draft`);
+}
+
+// Straight to the database, past the page and the tools.
+const DRAFT_WORDS = /Polish|scrape the grates\.|after using it|"kind"/;
+for (const [who, token, reads] of [["a guest's browser", browserToken(GUEST), false], ["a guest's agent", agentToken(GUEST), false], ["a member's agent", agentToken(MEMBER), false], ["a member's browser", browserToken(MEMBER), true]]) {
+  const texts = await Promise.all([`property_videos?id=eq.${GRILL}&select=summary,steps,summary_status,draft:property_video_drafts(*)`, "property_video_drafts?select=*", `revisions?entity_id=eq.${GRILL}&select=diff`].map(async (q) =>
+    (await fetch(`${SUPABASE}/rest/v1/${q}`, { headers: { authorization: `Bearer ${token}`, apikey: "x" } })).text()));
+  check(DRAFT_WORDS.test(texts[0]) === reads && DRAFT_WORDS.test(texts[1]) === reads && !DRAFT_WORDS.test(texts[2]) && texts[0].includes("proposed"), `${who}, straight to the database: ${reads ? "the draft" : "nothing from the draft"}`, texts);
 }
 
 // ---- Approving

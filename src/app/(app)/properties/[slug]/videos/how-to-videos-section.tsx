@@ -65,14 +65,17 @@ export async function HowToVideosSection({
         ) : (
           <div className="grid gap-x-10 gap-y-12 md:grid-cols-2">
             {videos.map((v, i) => {
+              // The database gives a guest no draft, only approved steps.
+              const draft = v.draft as unknown as (VideoSteps & { review_notes: unknown }) | null;
+              const from = isGuest || !draft ? v : draft;
               const content: VideoSteps = {
-                summary: v.summary,
-                steps: v.steps,
-                timing_tags: v.timing_tags,
-                equipment: v.equipment,
+                summary: from.summary,
+                steps: from.steps,
+                timing_tags: from.timing_tags,
+                equipment: from.equipment,
               };
               const approved = v.summary_status === "approved";
-              const notes = readNotes(v.review_notes);
+              const notes = readNotes(draft?.review_notes);
               const tile: VideoTileData = {
                 id: v.id as string,
                 youtubeId: v.youtube_id as string,

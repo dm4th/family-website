@@ -143,7 +143,7 @@ supabase/tests/scratch-db.sh s2c
 psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
 ```
 
-Expect 0 failed (203 checks). **Run it with every migration that adds a table,
+Expect 0 failed (205 checks). **Run it with every migration that adds a table,
 a view, a bucket or a function.** It exits non-zero, and names the gap, when an
 agent's token could change something outside its short list of exceptions. The
 top of the file says what to add.
@@ -222,11 +222,11 @@ psql -d s47v -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s2.sql
 ## 10. A question in, the right steps out (PRD 41 slice 2)
 
 `how-to.mjs` runs after videos in `parity.sh`, on the same stack, and expects
-`ALL PASSED` (48 checks). `SUITES="how-to"` runs it alone. It pastes a transcript,
+`ALL PASSED` (52 checks). `SUITES="how-to"` runs it alone. It pastes a transcript,
 has steps suggested, approves them through the site, and asks an agent's question.
 It also checks that a draft reaches no agent and no guest, that a long transcript
 can be read to the end, and who can approve. A stand-in answers as Claude, with
-whatever the suite sets. The database half (70 checks):
+whatever the suite sets. The database half (83 checks):
 
 ```bash
 supabase/tests/scratch-db.sh s41
