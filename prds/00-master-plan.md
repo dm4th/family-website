@@ -84,7 +84,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 4 | **42 s3**: finance intelligent import (reuses 40 s5's module) | 42 s2, 40 s5 | ⬜ |
 | 4 | **43 s3**: site-admin tools (Claude Security scan) | 43 s2a, 43 s2b | ✅ (PR #86) |
 | 4 | **47 s1**: photos through an agent, HEIC included (Claude Security scan) | 43 s3 | ✅ (PR #88) |
-| 4 | **47 s2**: videos through an agent, by YouTube link (Claude Security scan) | 47 s1 | ⬜ |
+| 4 | **47 s2**: videos through an agent, by YouTube link (Claude Security scan) | 47 s1 | 🔨 |
 | 4 | **47 s3**: the site's own uploads convert HEIC | 47 s1 | ⬜ |
 | 5 | **43 s4**: finance tools + finance opt-in | 42 s1–s3 | ⬜ |
 | 5 | **43 s5**: trust tools + trust opt-in (replaces 07) | 40 s4–s5 | ⬜ |
