@@ -225,7 +225,7 @@ All on scratch databases with made-up people and videos.
 | What | Result |
 |---|---|
 | `prd41-s2.sql` | 83 checks, 0 failed. 27 deliberate breaks of the migration's rules, each caught |
-| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 205 checks, 0 failed |
+| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 211 checks, 0 failed |
 | What each person's browser can do (`browser_only`) | unchanged, apart from the new function and the new table |
 | `parity.sh` | parity 248, bookings 223, edits 200, admin 244, videos 94, how-to 52, writes 85: all passed |
 | `open-forms`, `storage`, `media`, `run.mjs` | 14, 187, 152 and 22: all passed |

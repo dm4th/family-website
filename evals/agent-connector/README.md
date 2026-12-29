@@ -117,7 +117,7 @@ psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
 ## 5. Property edits, reminders and feedback (slice 2b)
 
 `edits.mjs` runs after bookings in `parity.sh`, on the same stack, and expects
-`ALL PASSED` (200 checks). `SUITES="edits"` runs it alone. The database half
+`ALL PASSED` (211 checks). `SUITES="edits"` runs it alone. The database half
 (141 checks), and the comparison of the database's heading finder with the
 site's Markdown parser on random documents:
 
@@ -146,7 +146,7 @@ supabase/tests/scratch-db.sh s2c
 psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
 ```
 
-Expect 0 failed (205 checks). **Run it with every migration that adds a table,
+Expect 0 failed (211 checks). **Run it with every migration that adds a table,
 a view, a bucket or a function.** It exits non-zero, and names the gap, when an
 agent's token could change something outside its short list of exceptions. The
 top of the file says what to add.
