@@ -61,8 +61,11 @@ audience, wrong issuer, expired, bad signature, anonymous, anon role,
 disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-seven member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
-page's sign-in round trip. Expect `ALL PASSED` (22 checks). The mock writes its
-own `keys.json`: delete that file before running `parity.sh` again.
+page's sign-in round trip. Expect `ALL PASSED` (22 checks).
+
+The mock writes a new `keys.json` when it starts, so don't start it while
+`parity.sh` is running from the same checkout. Delete the file afterwards:
+`parity.sh` makes its own.
 
 ## 3. Parity: tools against the site's own pages (slice 1b)
 
@@ -219,7 +222,29 @@ supabase/tests/scratch-db.sh s47v
 psql -d s47v -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s2.sql
 ```
 
-## 10. A question in, the right steps out (PRD 41 slice 2)
+## 10. The site's own HEIC uploads (PRD 47 slice 3)
+
+The database half (19 checks) needs only Postgres:
+
+```bash
+supabase/tests/scratch-db.sh s47s
+psql -d s47s -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s3.sql
+```
+
+The other two need the real Storage server from section 8. Run them the same way,
+with `SUITES="site-storage site-photos"`:
+
+- `site-storage.mjs` (55 checks): what each kind of person, and an agent, can do
+  with a staged photo through Storage itself.
+- `site-photos.mjs` (71 checks): adds photos on the site in a browser, from every
+  place that takes one, and looks at what's stored. It needs Playwright, like
+  `open-forms`. `SHOTS=<folder>` saves screenshots. `PRINTS_ONLY=1` stops after
+  JPEG, PNG, WebP and GIF, and prints a hash of each stored file, to compare one
+  build with another.
+
+`pictures.mjs` makes the made-up pictures both upload runs use.
+
+## 11. A question in, the right steps out (PRD 41 slice 2)
 
 `how-to.mjs` runs after videos in `parity.sh`, on the same stack, and expects
 `ALL PASSED` (52 checks). `SUITES="how-to"` runs it alone. It pastes a transcript,

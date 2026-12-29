@@ -236,7 +236,7 @@ All on scratch databases with made-up people and videos.
 | **`steps-eval.mts` (the real model)** | **Not run: it needs `ANTHROPIC_API_KEY`, which the build session doesn't have.** In `how-to.mjs` a stand-in answers as Claude, so nothing here shows how good the real drafts are |
 
 ### Rollout
-1. Apply `20270101000001_video_steps.sql`. The live app keeps working on it.
+1. Apply `20270101000001_video_steps.sql`. The live app keeps working on it. It doesn't depend on `20270102000001` or `20270103000001` and can follow them; if they're already applied, `supabase db push` needs `--include-all`.
 2. Merge and deploy.
 
 ### Follow-ups

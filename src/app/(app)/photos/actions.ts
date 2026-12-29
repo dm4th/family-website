@@ -5,7 +5,9 @@ import { createClient } from "@/lib/supabase/server";
 import { canManageProperty } from "@/lib/property-auth";
 import {
   PHOTOS_BUCKET,
+  STAGING_BUCKET,
   isValidPhotoStoragePath,
+  stagedPhotoFolder,
   thumbPathFor,
 } from "@/lib/photo-utils";
 
@@ -13,7 +15,7 @@ export type RecordUploadResult =
   | { ok: true; photoId: string }
   | { ok: false; message: string };
 
-type Attachment =
+export type PhotoAttachment =
   | { kind: "profile"; profileId: string }
   | { kind: "property"; propertyId: string }
   // Family Legacy archive (PRD 11): a historical scan uploaded straight into an
@@ -36,7 +38,7 @@ export type PhotoSource = "upload" | "google_photos";
  */
 export async function recordUploadedPhoto(opts: {
   storagePath: string;
-  attachment: Attachment;
+  attachment: PhotoAttachment;
   caption?: string | null;
   /** Additional profile UUIDs to tag in photo_subjects. */
   tagSubjectIds?: string[];
@@ -153,6 +155,35 @@ export async function recordUploadedPhoto(opts: {
   revalidatePath("/profile/edit");
 
   return { ok: true, photoId: photoRow.id };
+}
+
+/** Long enough that no upload still under way is touched. */
+const STAGED_PHOTO_LIFE_MS = 60 * 60 * 1000;
+
+/**
+ * Delete this person's own staged photos that were left behind: a tab closed or
+ * a connection lost before the server converted them (PRD 47 s3). They can hold
+ * a location, and nothing on the site runs on a schedule, so each batch of
+ * uploads starts with this.
+ */
+export async function clearStagedPhotos(): Promise<void> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+  const folder = stagedPhotoFolder(user.id);
+  const staging = supabase.storage.from(STAGING_BUCKET);
+  const { data: files } = await staging.list(folder, {
+    limit: 100,
+    sortBy: { column: "created_at", order: "asc" },
+  });
+  const old = (files ?? []).filter(
+    (f) => f.created_at && Date.parse(f.created_at) < Date.now() - STAGED_PHOTO_LIFE_MS,
+  );
+  if (old.length === 0) return;
+  const { error } = await staging.remove(old.map((f) => `${folder}/${f.name}`));
+  if (error) console.error("clearStagedPhotos: not cleared", error.message);
 }
 
 export type DeletePhotoResult =

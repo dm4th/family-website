@@ -274,7 +274,7 @@ const status = async (t) => (await rpc(t, "tools/list")).status;
 check(await status(agentToken(1, { aud: "authenticated" })) === 401, "wrong audience: 401");
 check(await status(browserToken(1)) === 401, "browser token: 401");
 check(await status(agentToken(6)) === 401, "deactivated person: 401");
-for (const table of ["trust_documents", "trust_managers", "trust_document_pages", "personal_finance_documents", "personal_finance_shares", "personal_finance_events"]) {
+for (const table of ["trust_documents", "trust_managers", "trust_document_pages", "personal_finance_documents", "personal_finance_shares", "personal_finance_events", "personal_finance_items", "personal_finance_item_versions"]) {
   const r = await direct(agentToken(1), `${table}?select=*`);
   check(Array.isArray(r) && r.length === 0, `agent straight to the database: ${table} is empty`, r);
 }

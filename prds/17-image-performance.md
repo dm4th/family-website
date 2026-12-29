@@ -153,7 +153,7 @@ Run in the owner's logged-in Chrome against the hosted Supabase project, driving
 ### Follow-ups
 
 - **Backfill** existing pre-PRD full-res objects (re-compress + generate thumbs) — currently they serve the full object via fallback, so an un-backfilled directory avatar loads a multi-MB original. Out of scope per the PRD; note as a one-off migration.
-- WebP/AVIF re-encode (v2); server-side HEIC→JPEG conversion (v2); storage-quota dashboard (PRD 05).
+- WebP/AVIF re-encode (v2); server-side HEIC→JPEG conversion (done in [PRD 47](47-agent-photos-and-videos.md) slice 3); storage-quota dashboard (PRD 05).
 
 ---
 

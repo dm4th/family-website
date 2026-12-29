@@ -1,7 +1,7 @@
 # 47 — Photos and Videos Through an Agent
 
 **Phase**: 3 · **Depends on**: [43](43-agent-connector.md) slices 2a, 2b, 2c and 3. Slice 4 here also needs [41](41-how-to-videos.md) slice 1's channel connected.
-**Status**: 🔨 **slice 1 merged 2026-12-29 (PR #88)**: photos through an agent. **Slice 2 built 2026-12-29 (PR #90)**: videos by YouTube link. See Implementation for both. Slice 3 is still to build. Signed off by Dan 2026-12-28. Asked for by Dad's agent.
+**Status**: 🔨 **slice 1 merged 2026-12-29 (PR #88)**: photos through an agent. **Slice 2 merged 2026-12-29 (PR #90)**: videos by YouTube link. **Slice 3 built 2026-12-29 (PR #92)**: HEIC on the site's own uploads. See Implementation for each. Signed off by Dan 2026-12-28. Asked for by Dad's agent.
 **Parallel-safe with**: PRDs that don't touch the agent connector, the photo pipeline or `/properties/[slug]`. Not with another PRD 43 slice: both change the tool list, its tests and the lists in `prd43-s2c.sql`.
 
 ---
@@ -349,3 +349,58 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 
 **Open follow-ups**
 - After the deploy: one unlisted clip end to end, uploaded by an agent or a person, added by link, playing on the property page.
+
+### Slice 3 (PR #92, built 2026-12-29): HEIC on the site's own uploads
+
+**What shipped**
+- **A HEIC added on the site is stored as a JPEG with a thumbnail.** JPEG, PNG, WebP and GIF uploads work as before.
+- **Migration** [20270103000001_photo_staging.sql](../supabase/migrations/20270103000001_photo_staging.sql), **not yet on prod**. It adds one function and three storage policies, and changes nothing that exists.
+- **One browser helper for every upload**: [photo-upload.ts](../src/lib/photo-upload.ts), used by [photo-upload.tsx](../src/components/photo-upload.tsx) and the album's [zip-upload.tsx](../src/app/(app)/family/archive/[albumId]/zip-upload.tsx).
+- **The conversion**: [api/photos/convert](../src/app/api/photos/convert/route.ts), with slice 1's converter.
+
+**Where a photo can be added**
+
+| Place | HEIC now |
+|---|---|
+| A property's gallery (Add Photos) | converted |
+| A person's profile (Add Photos) | converted |
+| An album (Add Scans) | converted |
+| An album's zip import | converted |
+| Google Photos import | unchanged: it already arrives as JPEG |
+| Smart Intake | unchanged: it reads documents, and refuses HEIC with a plain message |
+| Trust vault, My Finances | unchanged: their own rules for originals |
+
+**How it works**
+1. The browser makes the copies itself when it can, as before. If it can't read the file and the file is a HEIC, by its type or its first bytes, the original goes straight to `photo-staging`, at `<person>/site/<random id>`. It never passes through a Vercel request body.
+2. The browser gives the route that path. The route, signed in as the person, downloads the file, makes the 2048px JPEG and the 400px thumbnail with no metadata, saves both to `photos` and records the photo like any other upload.
+3. The staged file is deleted, whether that worked or not.
+
+**The staging rule**
+- `is_own_staged_photo()` allows a signed-in member or admin to add, read and delete files in their own `site/` folder, and nothing else. Guests, deactivated people, other members, administrators and agents get nothing from it. No file can be replaced or moved.
+- The `site/` folder keeps these apart from agents' files, which stay under slice 1's exception.
+- The bucket's own limits still apply: 25 MB and the accepted types.
+- **What enforces what:** Storage and the database enforce who, where, size and type. Converting and removing metadata are the site's server.
+
+**Decisions made during build**
+- **A route, not a server action.** An action runs inside whichever page called it, so the time limit and the decoder's files would have to be set for every such page. The route accepts only JSON from a signed-in session.
+- **Leftovers are cleared by the person's own next upload**, once they're an hour old. Nothing on the site can run a scheduled cleanup with permission to delete files. Someone who never uploads again leaves theirs in place, private.
+- **A photo that can't be read is named, with the reason, even when others in the batch worked.** Before, a batch that partly worked didn't list the ones that failed.
+- **On Windows the file chooser also lists .heic and .heif.** Elsewhere it's unchanged, so iPhones go on sending a JPEG themselves when they choose to.
+- The content security policy is unchanged.
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint` and `next build` pass. The decoder is in the route's traced files.
+- **Database suite** (`supabase/tests/prd47-s3.sql`): 19 checks, all pass, from 1,134 attempts by each of six kinds of person. It fails when the agent check, the guest check, the end of the path match or the folder's owner is taken out on purpose.
+- **Storage run** (`site-storage.mjs`, real Storage server): 55 checks, all pass, for a member, a guest, an administrator, a deactivated person, another member and an agent.
+- **Upload run** (`site-photos.mjs`, Chromium and the real Storage server): 71 checks, all pass. Every upload place, a damaged HEIC, one over 50 megapixels, a failure half way, leftovers, and metadata.
+- **JPEG, PNG, WebP and GIF are stored exactly as `main` stores them**: the same bytes from both builds.
+- **Nothing else changed**: what each person's browser can do, 1,802 lines of attempts, is identical before and after the migration, and slice 43 s2c's suite passes (198).
+- **Earlier runs**: parity (241), bookings (223), edits (200), admin (244), videos (94), writes (85), open forms (14), end-to-end (22), and slice 1's storage (187) and media (152). The other suites in `supabase/tests` give the same results with and without the migration.
+- **Claude Security scan** of the branch's changes, medium effort, at `66c00a3`: no findings. Only the PRD's text changed after it.
+
+**Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 244, 94, 85, 187 and 152). If the new app arrives first, only adding a HEIC fails, with a message to try again.
+
+**Open follow-ups**
+- **Count the HEIC photos already on prod**, then Dan decides whether to convert them.
+- **After the deploy: add an original HEIC from a family iPhone**, a Live Photo included. This route hasn't run on Vercel; slice 1's converter has. Safari and Firefox weren't tried, but what's stored is an ordinary JPEG.
+- Agents' leftovers (slice 1's follow-up) are still cleared only by the same agent. This slice's rule stays limited to a person's own site uploads.
