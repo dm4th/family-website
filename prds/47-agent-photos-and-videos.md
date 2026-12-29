@@ -286,7 +286,7 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 1. **Storage exception: passes** on a real Storage server run locally from its public source (`4b969ca`). A link works once, for its own path. Its lifetime is a server setting: Supabase documents two hours. The hosted version hasn't been checked.
 2. **HEIC: passes on Vercel**, on a temporary test page (its own branch, never merged). A made-up 48-megapixel HEIC converted in 1.8 s with a peak of 769 MB, and one over 50 megapixels was refused. A real 12-megapixel iPhone photo converted in 0.4 s, right way up, but the phone had sent it as JPEG. Locally it also passes on public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). **Not tried: an original HEIC from a family iPhone, a Live Photo included.**
 3. **An agent sending a file to a link: passes on the live site**, from Muse and from Duet.
-4. **Agent apps showing a returned picture: not reliably.** Tried on the live site: Muse showed only the caption, and Duet showed the picture only when asked. So the preview now gives a link too: see "A link to each picture" below. Confirming `attach_photos` hasn't been tried on the live site yet.
+4. **Agent apps showing a returned picture: not reliably.** Tried on the live site: Muse showed only the caption, and Duet showed the picture only when asked. So the preview now gives a link too: see "A link to each picture" below. Confirming `attach_photos` works on the live site: done from Duet on 2026-12-29.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint` and `next build` pass.
@@ -299,7 +299,7 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 
 **Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 203 and 81). The new app needs the migration first, or both tools answer that it didn't work.
 
-**A link to each picture** (follow-up, built 2026-12-29)
+**A link to each picture** (follow-up, PR #91, built, reviewed and merged 2026-12-29)
 - The `attach_photos` preview returns a `picture_link` beside each photo's caption, as well as the pictures. The answer and the tool's description tell the agent to show each picture, or give its link, before asking the person to confirm.
 - **It opens the site's own 400px copy**, with no metadata, never the uploaded file. The preview saves that copy early, at the photo's reserved thumbnail path. The storage exception already allows it, so there's no migration.
 - A link works for 10 minutes, like the confirmation, and isn't logged or stored. Anyone who has it can see that photo until then, and the answer says so.
