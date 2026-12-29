@@ -305,14 +305,14 @@ Main's build ran against the migrated schema on a local Supabase: open, upload, 
 - Negative suite: 86 checks, 0 failed, covering everyone in the verification recipe (owner, administrator, trust manager, ungranted, granted member and guest, revoked, deactivated owner, email-only session, agent token).
 - Slice 1's suite: 94 checks, 0 failed, before and after the migration. The other database suites give the same results with and without it. `prd43-s2c.sql` lists every write path by name, so the new function and tables were added there (204 checks, 0 failed).
 - Statement checks 62, crypto checks 49, and the rotation test (including history rows and a re-run) all pass.
+- Claude Security scan of the branch's changes at `ed3f771`, high effort: no findings, report verified. Only this document changed afterwards.
 - Agent connector parity run against this build and schema: 1,089 checks, 0 failed. An agent reads zero rows from both new tables.
 - Browser walk, with real sign-in and RLS, desktop and phone: 43 checks, 0 failed. It includes a forged share, a line copied into another vault, a stale window, revocation, and a database read that finds no name, figure, date or note.
 
 ### Not verified yet (Dan)
 
-1. **Claude Security scan of this slice's changes**, before the PR is marked ready. It needs Dan's go-ahead to start.
-2. Apply `20270102000001_personal_finance_statements.sql` to prod **before** PR #94 deploys, then run `supabase/tests/prd42-statements.sql` there (it rolls back).
-3. After the deploy, walk it on `www` with made-up figures, iPhone Safari included, then remove them.
+1. Apply `20270102000001_personal_finance_statements.sql` to prod **before** PR #94 deploys, then run `supabase/tests/prd42-statements.sql` there (it rolls back).
+2. After the deploy, walk it on `www` with made-up figures, iPhone Safari included, then remove them.
 
 ### Follow-ups
 
