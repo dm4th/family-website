@@ -9,8 +9,10 @@ import {
   encryptedSize,
 } from "../../src/lib/personal-finance/file-crypto";
 import {
+  decryptItemPayload,
   decryptName,
   deviceHash,
+  encryptItemPayload,
   encryptName,
   isShareSealed,
   loadKekRing,
@@ -18,7 +20,9 @@ import {
   parseKek,
   sealShare,
   unwrapDek,
+  unwrapItemDek,
   wrapDek,
+  wrapItemDek,
   type KekRing,
 } from "../../src/lib/personal-finance/keys";
 import {
@@ -109,6 +113,33 @@ async function main() {
   const sealedName = encryptName(key, name, "d1");
   check("a name round-trips and is not visible", decryptName(key, sealedName, "d1") === name && !Buffer.from(sealedName, "base64").includes("Balance"));
   check("a name won't open under another document", throws(() => decryptName(key, sealedName, "d2")));
+
+  // ── statement lines
+  const item = { id: "i1", ownerId: "o1", section: "income", version: 2 };
+  const itemKey = newDek();
+  const itemWrap = wrapItemDek(v1, itemKey, item);
+  check("a line's key opens in its own row", unwrapItemDek(ring, itemWrap, 1, item).equals(itemKey));
+  for (const [what, moved] of Object.entries({
+    "under another owner": { ...item, ownerId: "o2" },
+    "in another line": { ...item, id: "i2" },
+    "in another section": { ...item, section: "expenses" },
+    "as another version": { ...item, version: 1 },
+  })) {
+    check(`a line's key won't open ${what}`, throws(() => unwrapItemDek(ring, itemWrap, 1, moved)));
+  }
+  check("a line's key and a document's key can't stand in for each other",
+    throws(() => unwrapItemDek(ring, wrapDek(v1, key, { ...item }), 1, item)) &&
+      throws(() => unwrapDek(ring, itemWrap, 1, item)));
+  const small = JSON.stringify({ name: "Boat", cents: "1" });
+  const large = JSON.stringify({ name: "A much longer name for a line", cents: "99999999999999" });
+  const sealedItem = encryptItemPayload(itemKey, small, item);
+  check("a line round-trips", decryptItemPayload(itemKey, sealedItem, item).trim() === small);
+  check("its text isn't visible", !Buffer.from(sealedItem, "base64").includes("Boat"));
+  check("its length doesn't give the text away", sealedItem.length === encryptItemPayload(itemKey, large, item).length);
+  check("the same line never encrypts to the same bytes", sealedItem !== encryptItemPayload(itemKey, small, item));
+  check("a line won't open as another version or line",
+    throws(() => decryptItemPayload(itemKey, sealedItem, { ...item, version: 3 })) &&
+      throws(() => decryptItemPayload(itemKey, sealedItem, { ...item, id: "i2" })));
 
   // ── seals
   const share = { ownerId: "o1", granteeId: "g1", section: "income" as string | null };

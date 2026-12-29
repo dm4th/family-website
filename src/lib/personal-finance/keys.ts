@@ -138,6 +138,54 @@ export function decryptName(dek: Buffer, sealed: string, documentId: string): st
   return unseal(dek, sealed, `mfv1:name:${documentId}`).toString("utf8");
 }
 
+// ── Statement lines ─────────────────────────────────────────────────────────
+
+/** One saved version of a statement line. The wrap is bound to all four. */
+export type ItemIdentity = {
+  id: string;
+  ownerId: string;
+  section: string;
+  version: number;
+};
+
+function itemDekAad(item: ItemIdentity): string {
+  return `mfv1:item-dek:${item.id}:${item.ownerId}:${item.section}:${item.version}`;
+}
+
+/** An item's data key never leaves the server, unlike a document's. */
+export function wrapItemDek(kek: Kek, dek: Buffer, item: ItemIdentity): string {
+  return seal(kek.key, dek, itemDekAad(item));
+}
+
+export function unwrapItemDek(
+  ring: KekRing,
+  wrapped: string,
+  kekVersion: number,
+  item: ItemIdentity,
+): Buffer {
+  return unseal(kekFor(ring, kekVersion), wrapped, itemDekAad(item));
+}
+
+const PAYLOAD_BLOCK = 512;
+
+/**
+ * Encrypt a line's JSON. It is padded with spaces, which JSON ignores, so the
+ * stored length doesn't track how long a name or how large a figure is.
+ */
+export function encryptItemPayload(dek: Buffer, json: string, item: ItemIdentity): string {
+  const plain = Buffer.from(json, "utf8");
+  const padded = Buffer.alloc(
+    Math.ceil(plain.length / PAYLOAD_BLOCK) * PAYLOAD_BLOCK,
+    " ",
+  );
+  plain.copy(padded);
+  return seal(dek, padded, `mfv1:item:${item.id}:${item.version}`);
+}
+
+export function decryptItemPayload(dek: Buffer, sealed: string, item: ItemIdentity): string {
+  return unseal(dek, sealed, `mfv1:item:${item.id}:${item.version}`).toString("utf8");
+}
+
 // ── Seals: values only this server can make ─────────────────────────────────
 
 function hmac(kek: Buffer, purpose: string, message: string): string {

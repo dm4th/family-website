@@ -1346,7 +1346,11 @@ export type FinanceEventKind =
   | "document_deleted"
   | "share_added"
   | "share_revoked"
-  | "new_device";
+  | "new_device"
+  | "item_added"
+  | "item_changed"
+  | "item_removed"
+  | "statement_viewed";
 
 export const personalFinanceDocuments = pgTable(
   "personal_finance_documents",
@@ -1404,6 +1408,57 @@ export const personalFinanceShares = pgTable(
   (table) => [index("personal_finance_shares_grantee_idx").on(table.granteeId)],
 );
 
+/** Statement lines. Written only by save_personal_finance_item(). */
+export const personalFinanceItems = pgTable(
+  "personal_finance_items",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    section: text("section").notNull(),
+    version: integer("version").notNull().default(1),
+    /** Name, kind, category, amounts, their dates and the note, encrypted. */
+    payloadCiphertext: text("payload_ciphertext").notNull(),
+    wrappedDek: text("wrapped_dek").notNull(),
+    kekVersion: integer("kek_version").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("personal_finance_items_owner_idx").on(table.ownerId, table.section),
+  ],
+);
+
+/** Earlier versions of a line, still encrypted. Only the owner reads them. */
+export const personalFinanceItemVersions = pgTable(
+  "personal_finance_item_versions",
+  {
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => personalFinanceItems.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    payloadCiphertext: text("payload_ciphertext").notNull(),
+    wrappedDek: text("wrapped_dek").notNull(),
+    kekVersion: integer("kek_version").notNull(),
+    savedAt: timestamp("saved_at", { withTimezone: true }).notNull(),
+    replacedAt: timestamp("replaced_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.itemId, table.version] }),
+    index("personal_finance_item_versions_owner_idx").on(table.ownerId),
+  ],
+);
+
 // Append-only at the SQL level: no update or delete for any role.
 export const personalFinanceEvents = pgTable(
   "personal_finance_events",
@@ -1420,6 +1475,9 @@ export const personalFinanceEvents = pgTable(
       () => personalFinanceDocuments.id,
       { onDelete: "set null" },
     ),
+    itemId: uuid("item_id").references(() => personalFinanceItems.id, {
+      onDelete: "set null",
+    }),
     section: text("section"),
     granteeId: uuid("grantee_id").references(() => profiles.id, {
       onDelete: "set null",
@@ -1434,6 +1492,7 @@ export const personalFinanceEvents = pgTable(
       table.createdAt.desc(),
     ),
     index("personal_finance_events_document_idx").on(table.documentId),
+    index("personal_finance_events_item_idx").on(table.itemId),
   ],
 );
 

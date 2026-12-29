@@ -114,7 +114,8 @@ export function SharePanel({
             description={
               <>
                 They&rsquo;ll be able to view, not change, what&rsquo;s there now
-                and anything you add later. Before they can open it, they must
+                and anything you add later. That covers files, and statements
+                with their notes and past values. Before they can open it, they must
                 set up an authenticator app under Sign-In Security. We
                 don&rsquo;t email them, so send them a link to this page
                 yourself.

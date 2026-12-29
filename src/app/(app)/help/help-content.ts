@@ -159,7 +159,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         name: "My Finances",
         where: "Advisory -> My Finances",
         description:
-          "A private place for your own estate plan, income, expenses and balance sheet. Only you can open it, plus anyone you choose to share with by name. Family administrators can't. You'll need an authenticator app first (see Sign-In Security above). You can stop sharing at any time, and see who opened what.",
+          "A private place for your own estate plan, income, expenses and balance sheet. Keep papers there, and list what you own and owe to see your net worth over time. Only you can open it, plus anyone you choose to share with by name. Family administrators can't. You'll need an authenticator app first (see Sign-In Security above). You can stop sharing at any time, and see who opened what.",
       },
       {
         name: "Documents & AI",
