@@ -3,6 +3,8 @@
 // Components for direct-to-Supabase uploads.
 
 export const PHOTOS_BUCKET = "photos";
+/** Private. Where a photo waits for the server to convert it (PRD 47). */
+export const STAGING_BUCKET = "photo-staging";
 
 // The `photos` bucket enforces this list and MAX_PHOTO_BYTES too
 // (20261223000001_access_rules.sql). Change them together.
@@ -85,6 +87,42 @@ export function generateGooglePhotoPath(originalName: string): string {
  */
 export function isValidPhotoStoragePath(path: string): boolean {
   return /^(?:google\/)?[0-9a-f]{2}\/[0-9a-f-]{36}(?:\.[a-z0-9]+)?$/i.test(path);
+}
+
+/** The folder in STAGING_BUCKET that holds this person's own staged photos. */
+export function stagedPhotoFolder(userId: string): string {
+  return `${userId}/site`;
+}
+
+/**
+ * Where a person's browser stages a photo for the server to convert (PRD 47 s3).
+ * is_own_staged_photo() in 20270103000001_photo_staging.sql is the SQL twin, and
+ * the rule: change them together.
+ */
+export function stagedPhotoPath(userId: string): string {
+  return `${stagedPhotoFolder(userId)}/${crypto.randomUUID()}`;
+}
+
+export function isOwnStagedPhotoPath(path: string, userId: string): boolean {
+  const folder = `${stagedPhotoFolder(userId)}/`;
+  return path.startsWith(folder) && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(path.slice(folder.length));
+}
+
+/**
+ * Is this a HEIC file, from its first bytes (256 are plenty)? A phone or a
+ * messaging app may have named it something else.
+ */
+export function hasHeicHeader(bytes: Uint8Array): boolean {
+  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.subarray(from, to));
+  if (ascii(4, 8) !== "ftyp") return false;
+  // The main brand, then the ones it's also compatible with. AVIF shares the
+  // container, so a general brand (mif1) isn't enough.
+  const boxSize = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+  const size = Math.min(boxSize, bytes.length, 256);
+  for (let at = 8; at + 4 <= size; at += 4) {
+    if (at !== 12 && /^(heic|heix|heim|heis|hevc|hevx)$/.test(ascii(at, at + 4))) return true;
+  }
+  return false;
 }
 
 function inferExtension(originalName: string): string {
