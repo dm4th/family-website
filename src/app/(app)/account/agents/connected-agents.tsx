@@ -50,6 +50,7 @@ const TOOL_LABEL: Record<string, string> = {
   add_reminder: "Added a property reminder",
   request_photo_upload: "Asked to add photos to a property",
   attach_photos: "Added photos to a property",
+  add_property_video: "Added a how-to video to a property",
   submit_feedback: "Sent feedback about the site",
   invite_member: "Invited a family member",
   invite_guest: "Invited a guest to a property",

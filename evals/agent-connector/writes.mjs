@@ -45,6 +45,7 @@ const CALLS = {
     { p_tool: "invite_member", p_args: { email: "p43-zed@test.local", role: "member" } },
     { p_tool: "invite_guest", p_args: { email: "p43-4@test.local", property_id: id(2, 1) } },
     { p_tool: "set_property_status", p_args: { property_id: id(2, 1), status: "maintenance" } },
+    { p_tool: "add_property_video", p_args: { property_id: id(2, 1), youtube_id: "ccccccccccc", title: "Cleaning the grill" } },
   ],
   place_self_in_tree: { p_claim_person_id: null, p_display_name: "New", p_family_branch: null, p_parent_ids: null, p_parent_names: null, p_spouse_id: null, p_spouse_name: null },
 };

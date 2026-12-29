@@ -41,7 +41,7 @@ insert into exceptions values
   ('table', 'public.agent_tool_calls', 'insert', 'its own activity log: one row per call, for itself only'),
   ('function', 'agent_booking', null, 'the connector: booking changes, with a preview and a confirmation'),
   ('function', 'agent_claim_emails', null, 'the connector: marks a confirmed change''s emails as taken on, once'),
-  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders, feedback, invitations, guest access, a property''s status and photos, with a preview and a confirmation');
+  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders, feedback, invitations, guest access, a property''s status, photos and videos, with a preview and a confirmation');
 -- Files (PRD 47 s1). The site has no key of its own for storage, so a photo an
 -- agent adds is moved with the agent's token: a link for the uploaded file, then
 -- the site's two copies, then clearing up. Only at the exact paths of that
@@ -69,6 +69,7 @@ insert into calls values
   ('save_change', 'public.save_change(''invite_member'', jsonb_build_object(''email'', ''p43-zed@test.local'', ''role'', ''member''))'),
   ('save_change', format('public.save_change(''invite_guest'', jsonb_build_object(''email'', ''p43-4@test.local'', ''property_id'', %L::text))', pg_temp.id('2', 1))),
   ('save_change', format('public.save_change(''set_property_status'', jsonb_build_object(''property_id'', %L::text, ''status'', ''maintenance''))', pg_temp.id('2', 1))),
+  ('save_change', format('public.save_change(''add_property_video'', jsonb_build_object(''property_id'', %L::text, ''youtube_id'', ''ccccccccccc'', ''title'', ''Cleaning the grill''))', pg_temp.id('2', 1))),
   ('place_self_in_tree', 'public.place_self_in_tree(null, ''New Person'', null, null, null, null, null)'),
   ('register_personal_finance_device', 'public.register_personal_finance_device(repeat(''n'', 50))'),
   ('claim_personal_finance_device_notice', 'public.claim_personal_finance_device_notice(repeat(''d'', 50))'),

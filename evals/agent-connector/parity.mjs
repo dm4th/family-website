@@ -43,7 +43,7 @@ const window = sql(`select (date_trunc('month', current_date) - interval '6 mont
 const whole = { from: window[0], to: window[1] };
 
 const BOOKING_TOOLS = ["request_booking", "cancel_my_booking", "approve_booking", "decline_booking"];
-const EDIT_TOOLS = ["add_property_how_to", "update_property_how_to", "add_property_contact", "update_property_contact", "add_reminder", "submit_feedback", "request_photo_upload", "attach_photos"];
+const EDIT_TOOLS = ["add_property_how_to", "update_property_how_to", "add_property_contact", "update_property_contact", "add_reminder", "submit_feedback", "request_photo_upload", "attach_photos", "add_property_video"];
 const INVITE_TOOLS = ["invite_member", "invite_guest", "set_property_status"];
 const WRITE_TOOLS = [...BOOKING_TOOLS, ...EDIT_TOOLS, ...INVITE_TOOLS];
 const SITE_ADMIN_TOOLS = ["list_members", "list_feedback"];
