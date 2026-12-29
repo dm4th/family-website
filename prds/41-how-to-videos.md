@@ -225,7 +225,7 @@ All on scratch databases with made-up people and videos.
 | What | Result |
 |---|---|
 | `prd41-s2.sql` | 83 checks, 0 failed. 27 deliberate breaks of the migration's rules, each caught |
-| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 205 checks, 0 failed |
+| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 211 checks, 0 failed |
 | What each person's browser can do (`browser_only`) | unchanged, apart from the new function and the new table |
 | `parity.sh` | parity 248, bookings 223, edits 200, admin 244, videos 94, how-to 52, writes 85: all passed |
 | `open-forms`, `storage`, `media`, `run.mjs` | 14, 187, 152 and 22: all passed |
@@ -236,7 +236,7 @@ All on scratch databases with made-up people and videos.
 | **`steps-eval.mts` (the real model)** | **Not run: it needs `ANTHROPIC_API_KEY`, which the build session doesn't have.** In `how-to.mjs` a stand-in answers as Claude, so nothing here shows how good the real drafts are |
 
 ### Rollout
-1. Apply `20270101000001_video_steps.sql`. The live app keeps working on it.
+1. Apply `20270101000001_video_steps.sql`. The live app keeps working on it. It doesn't depend on `20270102000001` or `20270103000001` and can follow them; if they're already applied, `supabase db push` needs `--include-all`.
 2. Merge and deploy.
 
 ### Follow-ups

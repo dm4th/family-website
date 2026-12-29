@@ -1,7 +1,8 @@
 // Any photo we accept, to the JPEGs the site keeps (PRD 47 s1). Server only.
 //
 // The browser does this for a photo added on the site (src/lib/image-resize.ts);
-// this does it for one an agent uploaded, HEIC included. The results match:
+// this does it for one an agent uploaded, and for a HEIC added on the site, which
+// browsers can't read. The results match:
 // the same sizes and quality, upright, in sRGB, with no metadata (no location,
 // no camera, no date).
 
@@ -14,6 +15,7 @@ import {
   MAX_PHOTO_BYTES,
   THUMB_MAX_DIMENSION,
   THUMB_QUALITY,
+  hasHeicHeader,
 } from "@/lib/photo-utils";
 import { readHeic, type HeicPixels } from "./heic";
 
@@ -37,14 +39,7 @@ export function sniffPhotoType(bytes: Uint8Array): PhotoType | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
   if (ascii(0, 8) === "\x89PNG\r\n\x1a\n") return "image/png";
   if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
-  if (ascii(4, 8) === "ftyp") {
-    // The main brand, then the ones it's also compatible with. AVIF shares the
-    // container, so a general brand (mif1) isn't enough.
-    const size = Math.min(Buffer.from(bytes.subarray(0, 4)).readUInt32BE(0), bytes.length, 256);
-    for (let at = 8; at + 4 <= size; at += 4) {
-      if (at !== 12 && /^(heic|heix|heim|heis|hevc|hevx)$/.test(ascii(at, at + 4))) return "image/heic";
-    }
-  }
+  if (hasHeicHeader(bytes)) return "image/heic";
   return null;
 }
 

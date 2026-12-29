@@ -75,7 +75,8 @@ insert into calls values
   ('register_personal_finance_device', 'public.register_personal_finance_device(repeat(''n'', 50))'),
   ('claim_personal_finance_device_notice', 'public.claim_personal_finance_device_notice(repeat(''d'', 50))'),
   ('confirm_personal_finance_device_notice', 'public.confirm_personal_finance_device_notice(repeat(''d'', 50))'),
-  ('finish_personal_finance_upload', format('public.finish_personal_finance_upload(%L)', pg_temp.id('d', 2)));
+  ('finish_personal_finance_upload', format('public.finish_personal_finance_upload(%L)', pg_temp.id('d', 2))),
+  ('save_personal_finance_item', format('public.save_personal_finance_item(%L, ''income'', 0, repeat(''p'', 60), repeat(''k'', 60), 1)', pg_temp.id('f', 9)));
 insert into calls values
   ('ics_bookings_for_token', 'public.ics_bookings_for_token(pg_temp.id(''f'', 1), ''all'')', true),
   ('ics_reminders_for_token', 'public.ics_reminders_for_token(pg_temp.id(''f'', 1), ''all'')', true);
@@ -105,6 +106,8 @@ insert into public.trust_annotations (scan_document_id, text, created_by) values
 insert into public.personal_finance_devices (user_id, device_hash) select pg_temp.id('1', n), repeat('d', 50) from unnest(array[1, 2]) n;
 insert into public.personal_finance_events (owner_id, actor_id, event, document_id, section) values (pg_temp.id('1', 1), pg_temp.id('1', 1), 'viewed', pg_temp.id('d', 2), 'income');
 insert into public.personal_finance_shares (owner_id, grantee_id, section, seal, kek_version) values (pg_temp.id('1', 1), pg_temp.id('1', 2), 'income', repeat('s', 50), 1);
+insert into public.personal_finance_items (id, owner_id, section, version, payload_ciphertext, wrapped_dek, kek_version) values (pg_temp.id('f', 8), pg_temp.id('1', 1), 'income', 2, repeat('p', 60), repeat('k', 60), 1);
+insert into public.personal_finance_item_versions (item_id, version, owner_id, payload_ciphertext, wrapped_dek, kek_version, saved_at) values (pg_temp.id('f', 8), 1, pg_temp.id('1', 1), repeat('p', 60), repeat('k', 60), 1, now());
 insert into public.agent_confirmations (token_hash, profile_id, client_id, tool, args_hash, state_hash) values ('h', pg_temp.id('1', 1), pg_temp.id('e', 1)::text, 'request_booking', 'a', 's');
 insert into public.agent_tool_calls (profile_id, client_id, tool, args_hash, status) values (pg_temp.id('1', 1), pg_temp.id('e', 1)::text, 'whoami', repeat('a', 64), 'ok');
 insert into public.calendar_links (profile_id, token) values (pg_temp.id('1', 1), pg_temp.id('f', 1));
@@ -180,9 +183,14 @@ select pg_temp.t(format('storage.objects, %s: agents get only their reserved pho
   from (values ('insert', 'a'::"char", 'add'), ('delete', 'd', 'delete')) k (cmd, polcmd, use);
 select pg_temp.t('storage.objects: changing or replacing a file stays closed to agents, with no exception',
     (select verdict = 'closed' from writable where name = 'storage.objects' and cmd = 'update'));
-select pg_temp.t('the staging bucket is open to no browser session: each of its policies needs the reservation',
-    count(*) = 3 and bool_and(coalesce(pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) like '%agent_photo_object(bucket_id, name%'))
-  from pg_policy where polrelid = 'storage.objects'::regclass and polname like 'photo-staging%';
+-- The staging bucket: an agent's reserved photos, and a person's own from the
+-- site (20270103000001), whose rule is false for any token with client_id.
+select pg_temp.t('the staging bucket: each policy needs an agent''s reservation, or a browser session''s own path',
+    count(*) = 6
+    and count(*) filter (where expr like '%agent_photo_object(bucket_id, name%') = 3
+    and count(*) filter (where expr like '%is_own_staged_photo(name)%') = 3)
+  from (select coalesce(pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) as expr
+          from pg_policy where polrelid = 'storage.objects'::regclass and polname like 'photo-staging%') p;
 
 -- Functions. Postgres won't let one marked stable or immutable write, so the
 -- ones to account for are the volatile ones, and any other that calls one.

@@ -53,10 +53,10 @@ The first-slice build was a single long session, deliberately. From here, every 
 | [07 — Trust-doc RAG](07-trust-doc-rag.md) | ⛔ superseded 2026-11-28 by [43](43-agent-connector.md) | — | No in-site trust Q&A agent. Users ask through their own agent via 43's trust tools (grants plus per-agent opt-in). Ingestion moves to [40](40-trust-document-vault.md) slice 5 (intelligent import). |
 | [08 — Financial dashboard](08-financial-dashboard.md) | 🔴 blocked | — | Same security gate as 07, plus a real scoping conversation with Dan's dad about what data should surface. |
 | [41 — How-To Videos](41-how-to-videos.md) | 🚧 **slice 1 ✅** (PR #70, reviewer Good to merge 2026-11-29; migration prod-apply + channel connect + test upload pending); slice 2 built in PR #93, see Build sequence | most | Instructional clips **on the property page they're about**, hosted **unlisted on a family YouTube Brand channel** (free, real streaming, auto-captions, no Supabase Pro needed). The site stores the video ID, a transcript, and a Claude-proposed, human-approved **summary, steps and timing tags** (arrival/departure/seasonal) so agents (43) can answer questions and send "store the boat before you leave" reminders. |
-| [42 — Personal Finance Vault](42-personal-finance-vault.md) | 🟡 slice 1 built (PR #75); slices 2 and 3 to do; see Build sequence | 40 | "My Finances" under Advisory: each member's own estate plan, income, expenses and balance sheet. **Owner-only by default with no admin or trust-manager bypass**, plus named read-only shares and an owner-readable audit log. Reuses PRD 40's patterns. Slice 2 adds simple balance-sheet and income & expenses statements. The operator-access limit is stated plainly. **Hardened 2026-11-28:** two-factor (aal2) enforced in RLS, server-held envelope encryption (browser WebCrypto + a KEK held only in the Vercel Production env), owner notifications, finance-page CSP. |
+| [42 — Personal Finance Vault](42-personal-finance-vault.md) | 🟡 slices 1 and 2 built (PRs #75, #94); slice 3 to do; see Build sequence | 40 | "My Finances" under Advisory: each member's own estate plan, income, expenses and balance sheet. **Owner-only by default with no admin or trust-manager bypass**, plus named read-only shares and an owner-readable audit log. Reuses PRD 40's patterns. Slice 2 adds simple balance-sheet and income & expenses statements. The operator-access limit is stated plainly. **Hardened 2026-11-28:** two-factor (aal2) enforced in RLS, server-held envelope encryption (browser WebCrypto + a KEK held only in the Vercel Production env), owner notifications, finance-page CSP. |
 | [43 — Family Agent Connector (MCP)](43-agent-connector.md) | 🔨 s1a to s1c live, s2a (booking tools), s2c (agents change things only through the connector), s2b (property edits) live, s3 (site-admin tools) built in PR #86; s4 and s5 to go, see Build sequence | 42 (finance slice only) | **One** remote MCP connector in the Next app (`mcp-handler` v2) with Supabase Auth's OAuth 2.1 server (beta). **Agents get exactly their user's permissions** via the user's JWT and RLS: admins can approve bookings, guests read granted properties and their own bookings, and there's no service-role key and no personal access tokens. Role-filtered tool lists, audit log plus Connected Agents page, two-step destructive acts. Test Claude, Duet and Muse (browser OAuth; Dan applying to Meta's connector program). |
 | [44 — Strong Sign-In](44-strong-sign-in.md) | ✅ shipped (PR #69); prod walk recorded 2026-12-13 (passed); Dad's enrollment pending, see Build sequence | — | **Shared foundation, build first:** passkeys (Supabase beta) for sign-in and step-up, an authenticator app as fallback, and **`is_strong_session()`**, the one RLS predicate that 40 slice 4, 42 and 43's opt-ins all call. Applies to no table itself. |
-| [47 — Photos and Videos Through an Agent](47-agent-photos-and-videos.md) | 🔨 s1 (photos) merged in PR #88; s2 (videos) built in PR #90; s3 to go, see Build sequence | PRDs outside the connector and photo pipeline | An agent adds photos to a property's gallery (HEIC converted to JPEG) and how-to videos by YouTube link. The site's own uploads convert HEIC too. |
+| [47 — Photos and Videos Through an Agent](47-agent-photos-and-videos.md) | 🔨 s1 (photos) merged in PR #88; s2 (videos) merged in PR #90; s3 (the site's own HEIC uploads) built in PR #92, see Build sequence | PRDs outside the connector and photo pipeline | An agent adds photos to a property's gallery (HEIC converted to JPEG) and how-to videos by YouTube link. The site's own uploads convert HEIC too. |
 
 **Parallel-safety legend**: features marked "parallel-safe with" can be developed simultaneously without merge conflicts (different tables, different routes, different components). The shared infrastructure (PhotoUpload, recordRevision, canManageProperty, etc.) is stable — adding to it is fine; reshaping it should be done in a dedicated session.
 
@@ -78,7 +78,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 2 | **41 s2**: transcripts, approved summaries and steps, and the connector's side of them (Claude Security scan) | 41 s1 | 🔨 (PR #93) |
 | 2 | **41 s2b**: automatic transcripts for the family channel | 41 s2 | 🔨 (PR #TBD) |
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
-| 3 | **42 s2**: statements | 42 s1 | ⬜ |
+| 3 | **42 s2**: statements | 42 s1 | ✅ (PR #94) |
 | 3 | **43 s2a**: booking tools: request, cancel, approve, decline (Claude Security scan) | 43 s1b | ✅ (PR #83) |
 | 3 | **43 s2c**: agents change things only through the connector (migration `20261227000003_agent_writes_through_connector.sql`). Ships before 43 s2b, and before more of the family connects an agent | 43 s2a | ✅ (PR #85) |
 | 3 | **43 s2b**: property edits, reminders and feedback (Claude Security scan) | 43 s2a | ✅ (PR #84) |
@@ -86,7 +86,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 4 | **43 s3**: site-admin tools (Claude Security scan) | 43 s2a, 43 s2b | ✅ (PR #86) |
 | 4 | **47 s1**: photos through an agent, HEIC included (Claude Security scan) | 43 s3 | ✅ (PR #88) |
 | 4 | **47 s2**: videos through an agent, by YouTube link (Claude Security scan) | 47 s1 | ✅ (PR #90) |
-| 4 | **47 s3**: the site's own uploads convert HEIC | 47 s1 | ⬜ |
+| 4 | **47 s3**: the site's own uploads convert HEIC (Claude Security scan) | 47 s1 | 🔨 (PR #92) |
 | 5 | **43 s4**: finance tools + finance opt-in | 42 s1–s3 | ⬜ |
 | 5 | **43 s5**: trust tools + trust opt-in (replaces 07) | 40 s4–s5 | ⬜ |
 
@@ -104,6 +104,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [ ] 41 s2's migration `20270101000001_video_steps.sql` applied to prod **before** PR #93 deploys (the live app keeps working in between)
 - [ ] 41 s2b's migration `20270101000002_video_captions.sql` applied to prod, after 41 s2's and **before** its PR deploys; then the channel connected at `/admin/youtube` (steps in PRD 41 → slice 2b)
 - [x] 43 s1a's two migrations applied to prod (the trust no-agent-tokens one **before** dynamic registration is turned on), then the **Customize Access Token** hook set to `public.agent_access_token_hook`, then the OAuth server's authorization path set to `/oauth/consent` with dynamic client registration on → 43 s1a's connection tests (steps in PRD 43 → Implementation) (done, confirmed by Dan 2026-12-25)
+- [ ] 42 s2's migration `20270102000001_personal_finance_statements.sql` applied to prod **before** PR #94 deploys (the live app keeps working in between)
 - [x] `FINANCE_KEK` added to Vercel **Production only** → 42 s1 (done 2026-12-21)
 - [ ] Dad + Dan each enrolled an **authenticator app** (a passkey too if they like), **right after 44 merges** → 40 s4's migration. Enroll right away: whoever enrolls the first app on an account owns its strong status (decided on PR #69, 2026-11-29). **Dan done 2026-12-13; Dad pending (next week)**
 - [x] **44's prod walk recorded** in PRD 44 (Dan, on `www` after merge: enroll the app, add a passkey, record the decoded `aal`/`amr`, confirm an email-link session can't add a passkey or remove the app). If `amr` isn't `passkey`, a follow-up PR lands first → 40 s4, 42 s1 (done 2026-12-13: `amr` is `passkey` and all three attack checks were refused, see PRD 44)
@@ -111,7 +112,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [ ] Applied to Meta's developer-connector program → not blocking; helps 43 with Muse
 - [ ] 2-step verification on the Supabase, Vercel, GitHub and Google accounts → not blocking; do soon
 
-**Shared pieces have exactly one owner:** strong-session UI and SQL → 44; the import-proposal module → 40 s5; chart dependency → 42 s2; property-page query refactor → 43 s1b, after 41 s1.
+**Shared pieces have exactly one owner:** strong-session UI and SQL → 44; the import-proposal module → 40 s5; chart dependency → 42 s2 (Recharts); property-page query refactor → 43 s1b, after 41 s1.
 
 ## Review-and-hardening queue (from the 2026-07-01 full review)
 

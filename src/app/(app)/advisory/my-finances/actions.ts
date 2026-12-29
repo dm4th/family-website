@@ -102,7 +102,7 @@ export async function registerFinanceDevice(): Promise<ActionResult> {
   });
 
   await checkBrowser(vault, hash);
-  revalidatePath(FINANCE_PATH);
+  revalidatePath(FINANCE_PATH, "layout");
   return { ok: true };
 }
 
