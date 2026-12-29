@@ -194,7 +194,7 @@ SUITES="storage media" evals/agent-connector/parity.sh
 - `storage.mjs` (187 checks): every way Storage has to add, replace, move, copy,
   read or delete a file, tried with an agent's token at each stage of a
   reservation.
-- `media.mjs` (112 checks): `request_photo_upload`, a real upload, `attach_photos`,
+- `media.mjs` (152 checks): `request_photo_upload`, a real upload, `attach_photos`,
   and what's left in the database and in storage, for each format.
 
 The pictures are made up. The two HEIC files in `photos/` are flat colored

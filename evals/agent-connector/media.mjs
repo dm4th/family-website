@@ -38,6 +38,16 @@ const file = async (bucket, path, token = browserToken(1)) => {
   const res = await fetch(`${SUPABASE}/storage/v1/object/authenticated/${bucket}/${path}`, { headers: { authorization: `Bearer ${token}`, apikey: "x" } });
   return res.ok ? Buffer.from(await res.arrayBuffer()) : null;
 };
+/** A preview's link, and how long it works. Opened as a browser would, signed in to nothing. */
+const linkOf = (photo) => {
+  const url = new URL(photo.picture_link);
+  const { iat, exp } = JSON.parse(Buffer.from(url.searchParams.get("token").split(".")[1], "base64url"));
+  return { url, seconds: exp - iat };
+};
+const see = async (url) => {
+  const res = await fetch(url);
+  return { status: res.status, type: res.headers.get("content-type"), bytes: Buffer.from(await res.arrayBuffer()) };
+};
 const stored = (bucket, path) => sql(`select count(*) from storage.objects where bucket_id = '${bucket}' and name = '${path}'`) === "1";
 const row = (uploadId) => JSON.parse(sql(`select to_jsonb(u) from agent_photo_uploads u where id = '${uploadId}'`));
 const photosThere = () => Number(sql(`select count(*) from photos where property_id = '${PROPERTY}'`));
@@ -128,11 +138,25 @@ check((await sharp(FILES[0].bytes).metadata()).exif?.includes("Test Maker"), "(t
   const look = await call(1, "attach_photos", { upload_ids: ids });
   console.log(`     (preview of five: ${Date.now() - t} ms)`);
   check(look.outcome === "preview" && photosThere() === before, "attach: a preview adds nothing", look);
-  check(ids.every((i) => noCopies(row(i))), "and stores no copies");
+  check(ids.every((i) => !stored("photos", row(i).display_path) && stored("photos", row(i).thumb_path)), "and stores only the small copies its links are for");
   check(look.pictures.length === 5 && look.pictures.every((p) => p.type === "image/jpeg"), "the preview returns a picture of each photo", look.pictures.length);
   for (const [i, f] of FILES.entries()) {
     const meta = await sharp(look.pictures[i].data).metadata();
     check(Math.max(meta.width, meta.height) === 512 && off(await colorsOf(look.pictures[i].data), f.colors) <= 8, `picture ${i + 1} is ${f.what}, upright, in its colors`, { meta: [meta.width, meta.height], colors: await colorsOf(look.pictures[i].data) });
+  }
+  check(/without waiting to be asked/.test(look.before_you_ask) && /Anyone who has/.test(look.about_the_links) && !look.about_missing_links, "it tells the agent to show them first, and who a link lets in", look);
+  for (const [i, f] of FILES.entries()) {
+    const u = row(ids[i]), { url, seconds } = linkOf(look.photos[i]);
+    check(look.photos[i].upload_id === ids[i] && url.pathname === `/storage/v1/object/sign/photos/${u.thumb_path}` && seconds > 590 && seconds <= 600, `link ${i + 1} is to the small copy, for ten minutes`, { path: url.pathname, seconds });
+    const seen = await see(url);
+    const meta = await sharp(seen.bytes).metadata();
+    const extra = ["exif", "xmp", "iptc", "icc", "orientation"].filter((k) => meta[k]);
+    check(seen.status === 200 && seen.type === "image/jpeg" && meta.width === f.thumb[0] && meta.height === f.thumb[1] && extra.length === 0 && !seen.bytes.includes("Test Maker") && off(await colorsOf(seen.bytes), f.colors) <= 6, `opened with no sign-in it shows ${f.what}, upright, with no metadata`, { ...seen, bytes: 0, extra });
+    for (const [what, path] of Object.entries({ "the uploaded file": `photo-staging/${u.staged_path}`, "the display copy": `photos/${u.display_path}`, "another photo": `photos/${row(ids[(i + 1) % 5]).thumb_path}` })) {
+      const other = new URL(url);
+      other.pathname = `/storage/v1/object/sign/${path}`;
+      check((await see(other)).status >= 400, `  and it doesn't open ${what}`);
+    }
   }
   check(look.becomes_the_cover === true && /newest/.test(look.about_the_cover), "the preview says the first will become the cover", look);
   check(/guest/.test(look.who_will_see) && look.property.slug === SLUG && look.photos[0].caption.text === FILES[0].about.caption, "and who will see it, where, and its caption");
@@ -215,7 +239,7 @@ newDay();
   for (const [what, [bytes, type, why]] of Object.entries(bad)) {
     const s = await send(1, [{ bytes, about: about(bytes, type) }]);
     const r = await call(1, "attach_photos", { upload_ids: s.ids });
-    check(r.isError && r.error === "refused" && why.test(r.message) && r.pictures.length === 0, `refused: ${what}`, r);
+    check(r.isError && r.error === "refused" && why.test(r.message) && r.pictures.length === 0 && !r.text.includes("picture_link"), `refused: ${what}`, r);
     check(!stored("photo-staging", row(s.ids[0]).staged_path) && noCopies(row(s.ids[0])), "  and the file is deleted");
   }
   newDay();
@@ -277,7 +301,63 @@ newDay();
 }
 newDay();
 
-// ---- 6. Expired reservations and leftovers
+// ---- 6. Previews and their links, repeated and at once
+{
+  const small = async (colors) => (await quarters(600, 400, colors)).jpeg().toBuffer();
+  const bytes = await small(Q), before = photosThere();
+  const s = await send(1, [{ bytes, about: about(bytes, "image/jpeg") }]);
+  const args = { upload_ids: s.ids }, u = row(s.ids[0]);
+  const shows = async (look, colors) => {
+    const seen = await see(linkOf(look.photos[0]).url);
+    return seen.status === 200 && off(await colorsOf(seen.bytes), colors) <= 6;
+  };
+  const looks = await Promise.all([1, 2, 3, 4].map(() => call(1, "attach_photos", args)));
+  check(looks.every((l) => l.outcome === "preview" && l.photos[0].picture_link), "four previews at once: each has its link", looks.map((l) => l.photos ?? l.message));
+  check((await Promise.all(looks.map((l) => shows(l, Q)))).every(Boolean), "and every link works");
+  // Read where it's kept: this server's file store doesn't send it back.
+  const keep = sql(`select metadata ->> 'cacheControl' from storage.objects where bucket_id = 'photos' and name = '${u.thumb_path}'`);
+  check(keep === "max-age=0", "and browsers aren't told to keep the picture", keep);
+  const again = await call(1, "attach_photos", args);
+  check((await shows(again, Q)) && (await shows(looks[0], Q)), "a repeated preview gives a new link, and the first still works", again);
+
+  // The same place, with a different file in it.
+  await fetch(`${SUPABASE}/storage/v1/object/photo-staging`, { method: "DELETE", headers: { authorization: `Bearer ${agentToken(1)}`, apikey: "x", "content-type": "application/json" }, body: JSON.stringify({ prefixes: [u.staged_path] }) });
+  let other = await small(TURNED);
+  // The size it said, padded after the picture's end.
+  const size = Math.max(bytes.length, other.length) + 10;
+  sql(`update agent_photo_uploads set byte_size = ${size} where id = '${u.id}'`);
+  other = Buffer.concat([other, Buffer.alloc(size - other.length)]);
+  const relink = await confirm(1, "request_photo_upload", s.args, s.preview);
+  check((await put(relink.photos[0].upload_url, other, "image/jpeg")) === 200, "(a different file sent to the same place)", relink);
+  const newer = await call(1, "attach_photos", args);
+  check(await shows(newer, TURNED), "a preview of a different file links to that one", newer);
+
+  // Confirming while more previews are made.
+  const mixed = await Promise.all([confirm(1, "attach_photos", args, newer), ...[1, 2, 3].map(() => call(1, "attach_photos", args))]);
+  const done = mixed[0].outcome === "done" ? mixed[0] : await confirm(1, "attach_photos", args, newer);
+  console.log(`     (confirmed during previews: ${mixed[0].outcome ?? mixed[0].message})`);
+  check(done.outcome === "done" && photosThere() === before + 1 && copiesThere(u), "confirmed during three previews: one photo, both copies", done);
+  const thumb = await file("photos", u.thumb_path);
+  check(off(await colorsOf(thumb), TURNED) <= 6 && (await sharp(thumb).metadata()).width === 400 && (await sharp(await file("photos", u.display_path)).metadata()).width === 600, "and the copies are the photo's own");
+  check(await shows(newer, TURNED), "the preview's link shows the added photo until it runs out");
+  const late = await call(1, "attach_photos", args);
+  check(late.isError && !late.text.includes("picture_link"), "no link for one already added", late);
+
+  // Never confirmed.
+  const third = await small([Q[1], Q[0], Q[2], Q[3]]);
+  const left = await send(1, [{ bytes: third, about: about(third, "image/jpeg") }]);
+  const seen = await call(1, "attach_photos", { upload_ids: left.ids }), l = row(left.ids[0]);
+  check(stored("photos", l.thumb_path) && !stored("photos", l.display_path), "a preview never confirmed leaves its small copy", seen);
+  const html = await (await fetch(`${BASE}/properties/${SLUG}`, { headers: { cookie: cookie(1) } })).text();
+  check(!html.includes(l.thumb_path.split("/")[1].replace(".jpg", "")) && photosThere() === before + 1, "which the property's page doesn't show");
+  sql(`update agent_photo_uploads set expires_at = now() - interval '1 second' where id = '${l.id}'`);
+  await send(1, [{ bytes, about: about(bytes, "image/jpeg") }]);
+  check(noCopies(l) && !stored("photo-staging", l.staged_path), "and the next request clears it");
+  check((await see(linkOf(seen.photos[0]).url)).status >= 400, "after which its link shows nothing");
+}
+newDay();
+
+// ---- 7. Expired reservations and leftovers
 {
   const bytes = await (await quarters(600, 400)).jpeg().toBuffer();
   const s = await send(1, [{ bytes, about: about(bytes, "image/jpeg") }]);
@@ -298,12 +378,12 @@ newDay();
   check(stored("photo-staging", row(theirs.ids[0]).staged_path), "and leaves someone else's alone");
 }
 
-// ---- 7. The log
+// ---- 8. The log
 {
   const kept = sql(`select string_agg(t::text, ' ') from (select to_jsonb(a) t from agent_tool_calls a union all select to_jsonb(c) from agent_confirmations c union all select to_jsonb(u) from agent_photo_uploads u union all select to_jsonb(r) from revisions r where entity_type = 'photo') x`);
-  check(!/upload\/sign|token=|eyJ/.test(kept), "no upload link is in any table");
+  check(!/object\/(upload\/)?sign|token=|eyJ/.test(kept), "no link is in any table");
   const log = fs.readFileSync(`${process.env.LOGS ?? "/tmp"}/p43-next.log`, "utf8");
-  check(!/upload\/sign|token=|eyJ/.test(log), "nor in the site's log");
+  check(!/object\/(upload\/)?sign|token=|eyJ/.test(log), "nor in the site's log");
   check(Number(sql(`select count(*) from agent_tool_calls where tool = 'attach_photos' and status = 'ok'`)) >= 4, "changes are logged");
 }
 setCover(null);
