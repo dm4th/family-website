@@ -117,7 +117,7 @@ psql -d s2a -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2a.sql
 ## 5. Property edits, reminders and feedback (slice 2b)
 
 `edits.mjs` runs after bookings in `parity.sh`, on the same stack, and expects
-`ALL PASSED` (211 checks). `SUITES="edits"` runs it alone. The database half
+`ALL PASSED` (200 checks). `SUITES="edits"` runs it alone. The database half
 (141 checks), and the comparison of the database's heading finder with the
 site's Markdown parser on random documents:
 
