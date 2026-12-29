@@ -92,7 +92,7 @@ export function fetchPropertyVideos(
   return supabase
     .from("property_videos")
     .select(
-      "id, youtube_id, title, description, processing_status, transcript, added_by",
+      "id, youtube_id, title, description, processing_status, transcript, summary, steps, timing_tags, equipment, summary_status, added_by, draft:property_video_drafts(summary, steps, timing_tags, equipment, review_notes)",
     )
     .eq("property_id", propertyId)
     .order("sort_order", { ascending: true })

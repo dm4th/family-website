@@ -14,20 +14,20 @@ import {
   groupContacts,
   type ContactRow,
 } from "@/lib/properties";
-import { youTubeWatchUrl } from "@/lib/youtube/ids";
-import { defineTool, type AgentContext } from "../registry";
+import { defineTool, type AgentContext, type ToolData } from "../registry";
 import {
   READ_ONLY,
   limitArg,
-  matches,
+  mostMatching,
   offsetArg,
   page,
   propertyRef,
+  questionWords,
   resolveProperty,
   rows,
-  searchText,
   type PropertyListRow,
 } from "./shared";
+import { describeVideo, videoFound, videoWords, type VideoRow } from "./videos";
 
 const EVERYONE = ["member", "admin", "guest"] as const;
 
@@ -49,9 +49,8 @@ type PropertyRow = {
   wifi_password: string | null;
   status: string;
 };
-type VideoRow = { id: string; youtube_id: string; title: string };
 
-/** Everything the tools say about one property. */
+/** Everything the tools say about one property, and its videos' rows to search. */
 async function readProperty(ctx: AgentContext, slug: string) {
   const { data, error } = await fetchPropertyBySlug(ctx.supabase, slug);
   if (error) throw error;
@@ -69,7 +68,8 @@ async function readProperty(ctx: AgentContext, slug: string) {
     notes: c.notes,
   });
   const groups = groupContacts(rows<ContactRow>(contactsRes));
-  return {
+  const videos = rows<VideoRow>(videosRes);
+  const property = {
     id: p.id,
     slug: p.slug,
     name: p.name,
@@ -89,12 +89,9 @@ async function readProperty(ctx: AgentContext, slug: string) {
       on_the_ground: groups.ground.map(contact),
       service: groups.service.map(contact),
     },
-    how_to_videos: rows<VideoRow>(videosRes).map((v) => ({
-      id: v.id,
-      title: v.title,
-      url: youTubeWatchUrl(v.youtube_id),
-    })),
+    how_to_videos: videos.map(describeVideo),
   };
+  return { property, videos };
 }
 
 export const listProperties = defineTool({
@@ -124,13 +121,13 @@ export const getProperty = defineTool({
   name: "get_property",
   title: "Get Property",
   description:
-    "One property in full: address, description, how things work, house rules, amenities, Wi-Fi, contacts (emergency, on the ground, service) and how-to videos with links. For dates, use get_availability.",
+    "One property in full: address, description, how things work, house rules, amenities, Wi-Fi, contacts (emergency, on the ground, service) and how-to videos: each one's link, and its summary, steps and when it matters once a family member has approved them. For dates, use get_availability.",
   roles: EVERYONE,
   input: z.object({ property: propertyRef }),
   annotations: READ_ONLY,
   async run({ property }, ctx) {
     const { slug } = await resolveProperty(ctx, property);
-    return { property: await readProperty(ctx, slug) };
+    return { property: (await readProperty(ctx, slug)).property };
   },
 });
 
@@ -152,10 +149,14 @@ export const searchHowTo = defineTool({
   name: "search_how_to",
   title: "Search How-Tos",
   description:
-    "Search how things work across the properties: how-to notes, house rules, descriptions, contacts and how-to video titles. Returns the matching sections. Use it for questions like 'how do I turn on the water' or 'who fixes the boiler'.",
+    "Search how things work across the properties: how-to notes, house rules, descriptions, contacts, and how-to videos with their steps and transcripts. Returns the matching sections, and for a video its link, its approved steps, or the part of its transcript that matches. Use it for questions like 'how do I turn on the water', 'how do I clean the grill' or 'who fixes the boiler'.",
   roles: EVERYONE,
   input: z.object({
-    query: searchText,
+    query: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("A question or a few key words. Small words like 'how do I' are ignored. Leave out to list everything."),
     property: propertyRef.optional(),
     limit: limitArg(10, 50),
     offset: offsetArg,
@@ -166,8 +167,10 @@ export const searchHowTo = defineTool({
       ? [(await resolveProperty(ctx, args.property)).slug]
       : rows<PropertyListRow>(await fetchProperties(ctx.supabase)).map((p) => p.slug);
     const properties = await Promise.all(slugs.map((slug) => readProperty(ctx, slug)));
+    const words = questionWords(args.query);
 
-    const found = properties.flatMap((p) => {
+    // Everything there is, with the words to search it by.
+    const all = properties.flatMap(({ property: p, videos }) => {
       const at = { property: { slug: p.slug, name: p.name }, page_url: p.page_url };
       const docs = (
         [
@@ -176,19 +179,29 @@ export const searchHowTo = defineTool({
           ["description", p.description],
         ] as const
       ).flatMap(([source, text]) =>
-        sections(text)
-          .filter((s) => matches(args.query, s.text))
-          .map((s) => ({ ...at, source, heading: s.heading, text: s.text })),
+        sections(text).map((s) => ({
+          fields: [s.text],
+          answer: () => ({ ...at, source, heading: s.heading, text: s.text }) as ToolData,
+        })),
       );
-      const videos = p.how_to_videos
-        .filter((v) => matches(args.query, v.title))
-        .map((v) => ({ ...at, source: "video" as const, ...v }));
+      const clips = videos.map((v) => ({
+        fields: videoWords(v),
+        answer: (): ToolData => ({ ...at, source: "video", ...videoFound(v, words) }),
+      }));
       const contacts = Object.values(p.contacts)
         .flat()
-        .filter((c) => matches(args.query, c.label, c.name, c.notes))
-        .map((c) => ({ ...at, source: "contact" as const, ...c }));
-      return [...docs, ...videos, ...contacts];
+        .map((c) => ({
+          fields: [c.label, c.name, c.notes],
+          answer: (): ToolData => ({ ...at, source: "contact", ...c }),
+        }));
+      return [...docs, ...clips, ...contacts];
     });
-    return page(found, args);
+    const { found, partial } = mostMatching(words, all);
+    const { results, ...counts } = page(found, args);
+    return {
+      ...counts,
+      ...(partial ? { about_these: "Nothing has every word of the query. These have most of them." } : {}),
+      results: results.map((r) => r.answer()),
+    };
   },
 });

@@ -58,7 +58,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-six member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-seven member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -85,8 +85,8 @@ PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
   evals/agent-connector/parity.sh
 ```
 
-Expect `ALL PASSED` (241 checks). A plain run goes on through the bookings,
-edits, admin, videos and writes suites below, in about four minutes with the build. `SKIP_BUILD=1` reuses the
+Expect `ALL PASSED` (248 checks). A plain run goes on through the bookings,
+edits, admin, videos, how-to and writes suites below, in about four minutes with the build. `SKIP_BUILD=1` reuses the
 last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
 
 Slice 1b's database rules have their own suite:
@@ -146,7 +146,7 @@ supabase/tests/scratch-db.sh s2c
 psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
 ```
 
-Expect 0 failed (198 checks). **Run it with every migration that adds a table,
+Expect 0 failed (211 checks). **Run it with every migration that adds a table,
 a view, a bucket or a function.** It exits non-zero, and names the gap, when an
 agent's token could change something outside its short list of exceptions. The
 top of the file says what to add.
@@ -243,3 +243,26 @@ with `SUITES="site-storage site-photos"`:
   build with another.
 
 `pictures.mjs` makes the made-up pictures both upload runs use.
+
+## 11. A question in, the right steps out (PRD 41 slice 2)
+
+`how-to.mjs` runs after videos in `parity.sh`, on the same stack, and expects
+`ALL PASSED` (52 checks). `SUITES="how-to"` runs it alone. It pastes a transcript,
+has steps suggested, approves them through the site, and asks an agent's question.
+It also checks that a draft reaches no agent and no guest, that a long transcript
+can be read to the end, and who can approve. A stand-in answers as Claude, with
+whatever the suite sets. The database half (83 checks):
+
+```bash
+supabase/tests/scratch-db.sh s41
+psql -d s41 -v ON_ERROR_STOP=1 -f supabase/tests/prd41-s2.sql
+```
+
+Whether Claude's real drafts are faithful is a separate eval, on made-up
+transcripts. The first line needs no key; the second does, and is the gate for
+changing the prompt or the model:
+
+```bash
+npx tsx evals/videos/steps-check.mts
+npx tsx --env-file=.env.local evals/videos/steps-eval.mts
+```

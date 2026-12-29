@@ -13,6 +13,9 @@ const { jwks } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.u
 let outbox = [];
 let mailDown = false;
 let refuse = null; // an address the mail service turns away until the outbox is next read
+// Claude, for how-to steps (PRD 41 s2): what it answers next, and what it was asked.
+let suggestion = null;
+let prompts = [];
 let youtube = []; // what the site asked YouTube, or anyone else outside
 const claims = (req) => {
   try {
@@ -101,6 +104,28 @@ http
     if (url.pathname.startsWith("/storage/v1/object/") && req.method === "POST") {
       req.resume();
       return json(200, url.pathname.startsWith("/storage/v1/object/list/") ? [] : { Key: url.pathname, Id: "1" });
+    }
+    if (url.pathname === "/anthropic/v1/messages" && suggestion) {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        prompts.push(JSON.parse(body));
+        const { status, stop = "end_turn", text = JSON.stringify(suggestion) } = suggestion;
+        if (status) return json(status, { type: "error", error: { type: "invalid_request_error", message: "no" } });
+        json(200, { id: "msg_1", type: "message", role: "assistant", model: "test", stop_reason: stop, stop_sequence: null, content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } });
+      });
+      return;
+    }
+    if (url.pathname === "/__claude") {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        suggestion = JSON.parse(body);
+        const asked = prompts;
+        prompts = [];
+        json(200, asked);
+      });
+      return;
     }
     if (url.pathname === "/anthropic/v1/messages") {
       req.resume();

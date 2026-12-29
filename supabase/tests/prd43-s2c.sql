@@ -70,6 +70,7 @@ insert into calls values
   ('save_change', format('public.save_change(''invite_guest'', jsonb_build_object(''email'', ''p43-4@test.local'', ''property_id'', %L::text))', pg_temp.id('2', 1))),
   ('save_change', format('public.save_change(''set_property_status'', jsonb_build_object(''property_id'', %L::text, ''status'', ''maintenance''))', pg_temp.id('2', 1))),
   ('save_change', format('public.save_change(''add_property_video'', jsonb_build_object(''property_id'', %L::text, ''youtube_id'', ''ccccccccccc'', ''title'', ''Cleaning the grill''))', pg_temp.id('2', 1))),
+  ('save_video_steps', format('public.save_video_steps(%L, ''{"summary": null, "steps": [], "timing_tags": [], "equipment": []}'', ''{"summary": "How to.", "steps": [], "timing_tags": [], "equipment": []}'', false)', pg_temp.id('9', 1))),
   ('place_self_in_tree', 'public.place_self_in_tree(null, ''New Person'', null, null, null, null, null)'),
   ('register_personal_finance_device', 'public.register_personal_finance_device(repeat(''n'', 50))'),
   ('claim_personal_finance_device_notice', 'public.claim_personal_finance_device_notice(repeat(''d'', 50))'),
@@ -96,6 +97,7 @@ insert into storage.objects (bucket_id, name, owner) values ('intake', 'p43/note
 insert into public.feedback (message, created_by) values ('More shade', pg_temp.id('1', 1)), ('A towel rail', pg_temp.id('1', 3));
 insert into public.revisions (entity_type, entity_id, changed_by, diff) values ('property', pg_temp.id('2', 1), pg_temp.id('1', 1), '{}');
 insert into public.property_video_uploads (user_id, title, file_size) values (pg_temp.id('1', 1), 'Uploading', 1);
+insert into public.property_video_drafts (video_id, summary) values (pg_temp.id('9', 2), 'A draft');
 insert into public.trust_categories (id, name) values (pg_temp.id('f', 2), 'Deeds');
 insert into public.trust_document_access (document_id, profile_id) values (pg_temp.id('d', 1), pg_temp.id('1', 3));
 insert into public.trust_document_pages (document_id, page_number, text) values (pg_temp.id('d', 1), 1, 'Page one');

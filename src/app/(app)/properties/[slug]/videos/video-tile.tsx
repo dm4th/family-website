@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One how-to video on the property page (PRD 41, slice 1).
+ * One how-to video on the property page (PRD 41).
  *
  * The player is click-to-load: until someone presses play, the page shows only
  * YouTube's thumbnail image, so nobody's browser talks to the player (or loads
@@ -33,6 +33,8 @@ import {
   type VideoFormState,
 } from "./actions";
 
+import { VideoSteps, type VideoStepsData } from "./video-steps";
+
 export type VideoTileData = {
   id: string;
   youtubeId: string;
@@ -40,6 +42,8 @@ export type VideoTileData = {
   description: string | null;
   processingStatus: "processing" | "ready" | "failed";
   transcript: string | null;
+  /** Null for a guest when nothing is approved. */
+  steps: VideoStepsData | null;
 };
 
 export function VideoTile({
@@ -47,6 +51,7 @@ export function VideoTile({
   propertySlug,
   descriptionNode,
   canEdit,
+  canSuggest,
   canRemove,
   isFirst,
   isLast,
@@ -57,6 +62,8 @@ export function VideoTile({
   descriptionNode: React.ReactNode;
   /** Members (not guests) can edit, reorder and paste transcripts. */
   canEdit: boolean;
+  /** Claude can suggest steps here (the site has a key for it). */
+  canSuggest: boolean;
   /** The adder, property admins and site admins can remove. */
   canRemove: boolean;
   isFirst: boolean;
@@ -178,6 +185,18 @@ export function VideoTile({
           </h3>
           {descriptionNode}
         </div>
+      )}
+
+      {video.steps && (
+        <VideoSteps
+          videoId={video.id}
+          title={video.title}
+          data={video.steps}
+          propertySlug={propertySlug}
+          hasTranscript={video.transcript !== null}
+          canEdit={canEdit}
+          canSuggest={canSuggest}
+        />
       )}
 
       <TranscriptBlock
@@ -309,8 +328,7 @@ function EditForm({
 
 /**
  * The transcript, readable by everyone who can see the video, with a paste box
- * for members. Slice 1 is manual only: copy the captions out of YouTube Studio
- * and paste them here. Slice 2 turns this into a summary and steps.
+ * for members. It works the same for any video, whichever channel it's on.
  */
 function TranscriptBlock({
   video,
@@ -353,8 +371,10 @@ function TranscriptBlock({
                 Paste the transcript
               </Label>
               <p className="text-xs text-foreground-subtle">
-                In YouTube Studio, open the video, choose Subtitles, and copy
-                the text. Timestamps are fine to leave in.
+                On a computer, open the video on YouTube, open its description,
+                choose Show transcript, then select and copy the text. Times are
+                fine to leave in. Leave out any door codes or addresses: everyone
+                who can see this video can read it, and so can their agents.
               </p>
               <Textarea
                 id={`video-${video.id}-transcript`}

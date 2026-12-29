@@ -1035,6 +1035,22 @@ export const propertyVideos = pgTable(
   ],
 );
 
+/**
+ * The steps being worked on, for family members in a browser. Guests and agents
+ * can't read it. Approving copies them to property_videos.
+ */
+export const propertyVideoDrafts = pgTable("property_video_drafts", {
+  videoId: uuid("video_id")
+    .primaryKey()
+    .references(() => propertyVideos.id, { onDelete: "cascade" }),
+  summary: text("summary"),
+  steps: jsonb("steps").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  timingTags: text("timing_tags").array().$type<VideoTimingTag[]>().notNull().default(sql`'{}'`),
+  equipment: text("equipment").array().notNull().default(sql`'{}'`),
+  /** For whoever reviews the draft: see ReviewNote in src/lib/videos/steps.ts. */
+  reviewNotes: jsonb("review_notes").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+});
+
 export type PropertyVideo = typeof propertyVideos.$inferSelect;
 
 /** One audit row per site upload; also backs the per-user daily limit. */
