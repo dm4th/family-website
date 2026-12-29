@@ -265,9 +265,23 @@ A video on the family channel gets its transcript from YouTube's captions, wheth
 - **An earlier token keeps working.** Uploads stay on, and `/admin/youtube` says automatic transcripts aren't set up until the channel is connected with the new permission. Connecting is refused if Google didn't grant every permission.
 - **Not confirmed:** whether Google lets a channel's owner download *automatically generated* captions. Its docs couldn't be opened from the build session, and other sources don't say. If it refuses, the page keeps saying to paste, and nothing else changes.
 
+### Verification
+On scratch databases, with made-up people and videos, and **a stand-in answering as Google**. Nothing has run against the real YouTube.
+
+| What | Result |
+|---|---|
+| `prd41-s2b.sql` | 16 checks, 0 failed. 6 deliberate breaks of the migration's rules, each caught |
+| Every other suite in `supabase/tests` | passed |
+| `captions.mjs` | 30 checks, all passed, with every call made to Google listed and checked |
+| The rest of `parity.sh`, `open-forms`, `storage`, `media`, `site-storage`, `site-photos` | all passed |
+| `captions-check.mts` | 20 checks, 0 failed |
+| Slice 2's build and main's, on the new schema | their connector suites passed |
+| Browser walk at 390 and 1280 pixels | fetched, waiting, to review, another channel, and a guest's view |
+| Claude Security scan | not run yet |
+
 ### Owner steps
 The channel has never been connected, so this is the first-time setup. Connecting once covers uploads and transcripts.
-1. Apply `20270101000001_video_steps.sql`, then `20270101000002_video_captions.sql`, to production, and deploy.
+1. Apply `20270101000001_video_steps.sql`, then `20270101000002_video_captions.sql`, to production, and deploy. If `20270102000001` or `20270103000001` are already there, `supabase db push` needs `--include-all`.
 2. In Google Cloud, in the family project: check that **YouTube Data API v3** is enabled. Under the OAuth consent screen (**Google Auth Platform**), check that it's **In production**, and under **Data Access** add `youtube.upload`, `youtube.readonly` and `youtube.force-ssl`.
 3. In the project's web OAuth client, add the redirect address `https://www.mathiesonfamily.app/admin/youtube/callback`.
 4. In Vercel, for **Production only**, set `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET` and `YOUTUBE_CHANNEL_ID` (starts with "UC"), and check that `NEXT_PUBLIC_SITE_URL` is `https://www.mathiesonfamily.app`. Redeploy.

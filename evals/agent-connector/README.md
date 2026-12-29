@@ -267,7 +267,7 @@ npx tsx evals/videos/steps-check.mts
 npx tsx --env-file=.env.local evals/videos/steps-eval.mts
 ```
 
-## 11. Transcripts from YouTube's captions (PRD 41 slice 2b)
+## 12. Transcripts from YouTube's captions (PRD 41 slice 2b)
 
 `captions.mjs` runs after how-to in `parity.sh` and expects `ALL PASSED` (30
 checks). It covers which videos the site asks about and how often, what it saves,
