@@ -233,7 +233,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 |---|---|---|
 | **Claude** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | claude.ai/customize/connectors → **+ Add** → **Add custom connector** → `https://www.mathiesonfamily.app/api/mcp` → OAuth with **Automatic** registration → sign in → **Allow** on our consent page |
 | **Muse** | ✅ connected, answered "who am I" (Dan, 2026-12-25) | In a chat, ask it to add a custom connector and give it the same address. It shows a "Secure credentials store / Add custom connector" sheet with the hosts filled in → **Add** → sign in → **Allow** |
-| **Duet** | ✅ works with the connector (Dan, recorded 2026-12-29) | Not recorded yet: whether it picked up Claude's connector or was added separately |
+| **Duet** | ✅ works with the connector (Dan, recorded 2026-12-29) | None: it picks up the connector already added in Claude |
 
 **Disconnect:** ✅ confirmed on prod. After disconnecting an agent on Connected Agents, its next request was refused (Dan, recorded 2026-12-29).
 
