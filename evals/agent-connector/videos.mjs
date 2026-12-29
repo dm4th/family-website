@@ -191,12 +191,12 @@ check(gone.status === 401 && cut.status === 401 && equal(left(), nothing), "a de
 // ---- Ten a day through agents; the site has no such limit
 clear();
 const nth = (i) => ({ property: i % 2 ? SLUG : "p43-two", link: `https://youtu.be/OKAY-day${String(i).padStart(3, "0")}`, title: `Clip ${i}` });
-for (let i = 1; i <= 8; i++) await viaTool(1, nth(i));
-// Two places left, and three confirmed at the same moment.
+for (let i = 1; i <= 9; i++) await viaTool(1, nth(i));
+// One place left, and two confirmed at the same moment, on different properties.
 const last = [];
-for (const i of [9, 10, 11]) last.push([nth(i), await call(1, nth(i))]);
-both = await Promise.all(last.map(([a, pre]) => confirm(1, a, pre)));
-check(both.filter((t) => t.outcome === "done").length === 2 && both.filter((t) => /more than 10 videos in a day/.test(t.message)).length === 1 && left().history.length === 10, "ten in a day, even when three ask at once for the last two places", both);
+for (const i of [10, 11]) last.push([nth(i), await call(1, nth(i))]);
+both = await slow(() => Promise.all(last.map(([a, pre]) => confirm(1, a, pre))));
+check(both.filter((t) => t.outcome === "done").length === 1 && both.filter((t) => /more than 10 videos in a day/.test(t.message)).length === 1 && left().history.length === 10, "ten in a day, even when two ask at once for the last place", both);
 r = await call(1, nth(12));
 check(r.error === "refused" && /Try again tomorrow, or add it on the site/.test(r.message), "after that, not even a preview", r);
 check((await viaSite(1, { link: nth(12).link, title: "Clip 12" })).status === "saved", "the site still takes one");

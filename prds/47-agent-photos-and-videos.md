@@ -1,7 +1,7 @@
 # 47 — Photos and Videos Through an Agent
 
 **Phase**: 3 · **Depends on**: [43](43-agent-connector.md) slices 2a, 2b, 2c and 3. Slice 4 here also needs [41](41-how-to-videos.md) slice 1's channel connected.
-**Status**: 🔨 **slice 1 built 2026-12-28 (PR #88)**: photos through an agent; see Implementation. Slices 2 and 3 are still to build. Signed off by Dan 2026-12-28. Asked for by Dad's agent.
+**Status**: 🔨 **slice 1 merged 2026-12-29 (PR #88)**: photos through an agent. **Slice 2 built 2026-12-29 (PR #90)**: videos by YouTube link. See Implementation for both. Slice 3 is still to build. Signed off by Dan 2026-12-28. Asked for by Dad's agent.
 **Parallel-safe with**: PRDs that don't touch the agent connector, the photo pipeline or `/properties/[slug]`. Not with another PRD 43 slice: both change the tool list, its tests and the lists in `prd43-s2c.sql`.
 
 ---
@@ -302,3 +302,41 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 **Open follow-ups**
 - Only the agent that reserved a photo can clear its leftovers. If it's disconnected first, its files stay in `photo-staging`, private and at most 30 a day per person. Slice 3's staging rule for a person's own files could clear them.
 - Five detailed photos of 48 megapixels in one call haven't been timed on Vercel. From the timings above they should take about half of the function's 60 seconds.
+
+### Slice 2 (PR #90, built 2026-12-29): videos through an agent, by YouTube link
+
+**What shipped**
+- **`add_property_video`**, for members and admins, at the end of [tools/media.ts](../src/lib/mcp/tools/media.ts). With only a property it returns the steps for uploading to YouTube. With a link and a title it checks the video, previews it and, once confirmed, adds it at the end of the property's How-To Videos.
+- **Migration** [20261231000001_agent_videos.sql](../supabase/migrations/20261231000001_agent_videos.sql), **not yet on prod**. It adds functions only: no table, column or policy changes.
+- **One set of rules.** `add_property_video()` in the database decides who may, the title and description limits, duplicates, order and history. The page's Paste a Link form reaches it through `save_change()`, an agent through `agent_change()`.
+- **The check with YouTube**: [oembed.ts](../src/lib/youtube/oembed.ts).
+- Uploading to the family channel through the site is unchanged.
+
+**The check with YouTube**
+- The server asks one fixed address, `www.youtube.com/oembed`, and the only thing that varies is the 11-character id `parseYouTubeId()` returned. It follows no redirect, waits 5 seconds at most, reads 32 KB at most, and sends nothing about the person or the site.
+- Refused (400, 401, 403 or 404): the agent is told the video may be private, deleted, not embeddable or still processing, and what to do. Anything else that isn't a proper answer: "YouTube didn't answer", and nothing changes.
+- **It runs before the preview, not again at the confirmation.** The confirmation is for exactly that video, and a repeated call gets its answer even if YouTube is down.
+- **What enforces what:** the check is the server's, because the database can't ask YouTube. The database enforces everything else. The page's form doesn't make the check, as before.
+- The thumbnail link is built from the id, not taken from YouTube's answer.
+
+**Decisions made during build**
+- **A call with no link is logged as a preview**, by the database like every call to a tool that can change something. It gives nothing to confirm.
+- **The limit of 10 a day is counted from the agent log**, which nobody can edit, so removing a video from the page doesn't give the place back. It covers all of a person's agents. The site's form has no limit, as before.
+- The title and description come back as `{written_by, text}`, and so do YouTube's title and channel name. The connector's instructions to agents now say text can come from people outside the family.
+
+**Pre-flight**
+- **5. What oEmbed answers from Vercel: waiting for Dan's test videos.** A temporary test page is up on a preview (its own branch, never merged).
+- **6. Dad's agent uploading with its own YouTube connection: to try with Dan.** It doesn't block the slice.
+
+**Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
+- `tsc`, `eslint` and `next build` pass.
+- **Database suite** (`supabase/tests/prd47-s2.sql`): 106 checks, all pass.
+- **Videos run** (`videos.mjs`): 93 checks, all pass. The form and the tool leave the same row and history for a member, a property admin and a site admin. It fails when the redirect rule, the size limit, the time limit or the lock behind the daily limit is taken out on purpose.
+- **Slice 43 s2c's suite** passes (198), with the new change on its lists. What each person's browser can do, 1,793 lines of attempts, is identical before and after the migration.
+- **Earlier runs**: parity (241), bookings (223), edits (200), admin (244), writes (85), open forms (14), end-to-end, and slice 1's storage (187) and media (112) against a real Storage server. The other suites in `supabase/tests` give the same results with and without the migration.
+- The Paste a Link form was walked in a browser at phone size: a duplicate refused, a new one added.
+
+**Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 244, 81, 187 and 112). The new app needs the migration first, or Paste a Link can't save and the tool answers that it didn't work.
+
+**Open follow-ups**
+- After the deploy: one unlisted clip end to end, uploaded by an agent or a person, added by link, playing on the property page.
