@@ -1,7 +1,7 @@
 # 41 — How-To Videos
 
 **Phase**: 2 · **Depends on**: nothing to build. Agent access comes through [43](43-agent-connector.md).
-**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. Slice 2 (transcripts and approved summaries) follows. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
+**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. **Slice 2 (transcripts, approved steps, and the connector's side) built in PR #93**; its migration isn't applied to prod, and its eval with the real model hasn't run yet. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
 **Parallel-safe with**: most PRDs. It adds one table and a section on the property detail page. **Merge slice 1 before [43](43-agent-connector.md) slice 1b starts**, because 1b refactors property-page queries. **Owner actions before slice 1:** create the YouTube Brand channel and the Google Cloud project (YouTube Data API, OAuth consent screen published to Production), and turn on 2-step verification for both Google accounts.
 
 ---
@@ -66,7 +66,7 @@ Reviewed 2026-11-28. Site uploads add a few new risks. None reach family data in
 ## Transcript → summary → agent-ready (the core of this PRD)
 
 For each video:
-1. **Transcript.** Pulled from YouTube's auto-generated captions once they're ready (usually minutes to hours after upload). There are two ways to get it, and the first has to be **verified during build**:
+1. **Transcript.** Pulled from YouTube's auto-generated captions once they're ready (usually minutes to hours after upload). There are two ways to get it. **Only the second is built** (see slice 2's Implementation: the first needs a wider YouTube permission, and that's Dan's decision):
    - **Automatic:** the Data API `captions.download` called with the channel owner's OAuth token. This needs a stored refresh token with the `youtube.force-ssl` scope, which also lets the holder manage the channel. That's a standing credential, so keep it server-only, scoped to the Brand channel (never Dan's personal account), and document how to revoke it.
    - **Manual fallback:** download the caption file in YouTube Studio and paste it into the site. Always available, and the fallback if the API path doesn't pan out.
 2. **Summary.** Claude turns the transcript into:
@@ -76,9 +76,10 @@ For each video:
    - optional equipment names ("boat", "grill").
 3. **A person confirms it.** The site's standing rule applies: *AI proposes, a human confirms.* The summary shows as a draft under the video until someone with edit rights approves or edits it. Approved summaries show on the page ("Steps" under the player) and are what agents see.
 
-**What agents get** (through PRD 43's connector, no extra work here):
+**What agents get** (through PRD 43's connector):
 - `get_property` includes each video's title, link, approved summary, steps and timing tags;
-- `search_how_to` searches transcripts and steps across properties the caller can see.
+- `search_how_to` searches approved steps and transcripts across properties the caller can see, and returns the part that answers with the video's link;
+- `get_video_transcript` reads a long transcript in parts.
 
 That's exactly what an agent needs to send "you leave tomorrow, here's how to store the boat (2-min video)": the booking end date from `get_calendar`, plus the `departure`-tagged video from `get_property`.
 
@@ -187,7 +188,55 @@ Truly private video, editing or trimming, comments, and long-form family films (
 - Set a Google Cloud budget/quota alert on the project (security table).
 
 ### Follow-ups
-- Slice 2: caption fetch decision, Claude summary proposal, approve UI, "Steps" under the player, eval.
-- **Slice 2 must** replace the approval freeze in `property_videos_guard()`. Moving to `approved` requires `approved_by = auth.uid()`. Editing the summary, steps, tags or equipment of an approved row resets it to `proposed`. Agents (43 s1b) trust "approved", so it must never be forgeable.
+- **Done in slice 2:** replace the approval freeze in `property_videos_guard()`. Moving to `approved` requires `approved_by = auth.uid()`. Editing the summary, steps, tags or equipment of an approved row resets it to `proposed`. Agents (43 s1b) trust "approved", so it must never be forgeable.
 - If the CSP flips to enforcing (PRD 28), re-check the YouTube hosts above.
 
+
+## Implementation (slice 2, built 2026-12-29, PR #93)
+
+A person asks their agent "how do I clean the grill?" and gets the approved steps with the video's link.
+
+### Key files
+- **Migration** `supabase/migrations/20270101000001_video_steps.sql`: adds `property_videos.review_notes`, replaces the two guard triggers' functions, adds `save_video_steps()`. No new table.
+- **Shared rules** `src/lib/videos/steps.ts`: limits, timing tags, matching a quote to the transcript, spotting spoken codes and addresses.
+- **Claude's draft** `src/lib/videos/suggest-steps.ts`: the prompt and the structured answer. Uses the site's existing `ANTHROPIC_API_KEY`; without it, the Suggest button isn't there and steps can still be written by hand.
+- **Page** `video-steps.tsx`, with `actions.ts`, `video-tile.tsx` and `how-to-videos-section.tsx` in `src/app/(app)/properties/[slug]/videos/`.
+- **Connector** `src/lib/mcp/tools/videos.ts` (`get_video_transcript`, and how a video is described), `properties.ts` (`get_property`, `search_how_to`), `shared.ts` (matching a question's words).
+- **Checks** `supabase/tests/prd41-s2.sql`, `evals/agent-connector/how-to.mjs`, `evals/videos/steps-check.mts`, `evals/videos/steps-eval.mts`.
+
+### Decisions made during build
+- **Transcripts are pasted, for every video.** Automatic captions would need the `youtube.force-ssl` permission, which can also edit and delete the channel's videos, and they'd only cover the family channel. Not built and not requested. **Open for Dan.**
+- **The database enforces approval**, for every caller. Changing the steps always leaves a draft. Approving is a separate change, from a draft, by the person signed in and in their own name. An agent can't do it. If the approver's name is ever removed, the steps go back to a draft.
+- **Nobody approves what they weren't shown.** Approve sends back the steps on the screen; if they've changed since, nothing is saved.
+- **Any active member who isn't a guest can approve**, the same people who can edit the video.
+- **A draft stays with members.** Guests' pages and every agent, a member's included, get nothing from it.
+- **Checking a draft:** each step shows the words it came from ("Heard: ..."), found in the transcript by the site and not taken on Claude's word. A step with no match says to check it. Spoken codes, addresses and text that reads like instructions are flagged above the draft, by Claude and by a plain pattern check.
+- **A transcript is readable as soon as it's pasted**, by everyone who can see the video, as in slice 1. An agent is told when nobody has approved steps from it. The paste box says to leave out codes and addresses.
+- **Replacing a transcript doesn't undo an approval.** The approval is of the steps. Notes that quote words no longer in the transcript are dropped.
+- **Long transcripts:** search returns the 1,500 characters that best match the question, and `get_video_transcript` gives 8,000 at a time.
+- **Words are data.** Titles, summaries, steps and transcripts come back as `{written_by, text}`. Descriptions still aren't served.
+- **No new tool that changes anything.** Agents have no way to paste, draft or approve.
+
+### Verification
+All on scratch databases with made-up people and videos.
+
+| What | Result |
+|---|---|
+| `prd41-s2.sql` | 70 checks, 0 failed. 17 deliberate breaks of the migration's rules, each caught |
+| Every other suite in `supabase/tests` | same results before and after the migration; `prd43-s2c.sql` now has 203 checks, 0 failed |
+| What each person's browser can do (`browser_only`) | unchanged, apart from the new function |
+| `parity.sh` | parity 248, bookings 223, edits 200, admin 244, videos 94, how-to 48, writes 85: all passed |
+| `open-forms`, `storage`, `media`, `run.mjs` | 14, 187, 152 and 22: all passed |
+| Main's build on the new schema | all its suites passed. One edits check (six saves at once) failed in a first run beside other load, and passed on a quiet machine |
+| `steps-check.mts` (no key needed) | 70 checks, 0 failed |
+| Browser walk at 390 and 1280 pixels | paste, suggest, edit, approve, and a guest's view |
+| **`steps-eval.mts` (the real model)** | **Not run: it needs `ANTHROPIC_API_KEY`, which the build session doesn't have.** In `how-to.mjs` a stand-in answers as Claude, so nothing here shows how good the real drafts are |
+
+### Rollout
+1. Apply `20270101000001_video_steps.sql`. The live app keeps working on it.
+2. Merge and deploy.
+
+### Follow-ups
+- Run `npx tsx --env-file=.env.local evals/videos/steps-eval.mts` and record the GATE line here. The PRD asked for real transcripts; these five are made up, because the repo is public.
+- Dan's decision on automatic captions.
+- Not checked: whether a profile that added a video can be deleted, since the guard refuses a change to `added_by`.

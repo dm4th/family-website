@@ -71,6 +71,14 @@ create temp table v as select pg_temp.c(null) as empty,
   pg_temp.c('How to clean the grill well.', '["Turn off the gas.", "Scrape the grates."]', '["as-needed"]', '["grill"]') as b;
 grant select on v to authenticated;
 
+-- ---- Nobody signed in
+select pg_temp.reset('proposed');
+create function pg_temp.nobody(p_sql text) returns text language plpgsql as $$
+begin perform set_config('request.jwt.claims', '', true); execute p_sql; return 'ok'; exception when others then return sqlstate; end $$;
+select pg_temp.t('with nobody signed in, nothing is approved, named or not',
+  pg_temp.nobody(pg_temp.one('summary_status = ''approved''')) = '42501' and pg_temp.nobody(pg_temp.approve_as(1)) = '42501' and pg_temp.state() = 'proposed:-');
+update public.property_videos set summary = null, steps = '[]', timing_tags = '{}', equipment = '{}' where id = pg_temp.id('9', 1);
+
 -- ---- Nothing to approve
 select pg_temp.t('nothing written: it can''t be approved', pg_temp.run(1, pg_temp.approve_as(1)) = '42501');
 select pg_temp.t('nor called a draft', pg_temp.run(1, pg_temp.one('summary_status = ''proposed''')) = '42501');

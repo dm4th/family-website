@@ -22,7 +22,7 @@ async function call(n, name, args = {}) {
 const ask = (n, query, more = {}) => call(n, "search_how_to", { query, ...more });
 const manifest = JSON.parse(fs.readFileSync(new URL("../../.next/server/server-reference-manifest.json", import.meta.url)));
 const actionId = (name) => Object.entries(manifest.node).find(([, v]) => v.exportedName === name)[0];
-const P1 = id(2, 1), P2 = id(2, 2), SLUG = "p43-one", GRILL = "41000000-0000-0000-0000-000000000001", PUMP = id(9, 2);
+const P1 = id(2, 1), SLUG = "p43-one", GRILL = "41000000-0000-0000-0000-000000000001", PUMP = id(9, 2);
 const MEMBER = 1, ADMIN = 2, GUEST = 3, OTHER_GUEST = 4;
 /** One of the page's server actions, as this person's browser sends it. */
 async function act(n, name, args, fields) {
