@@ -76,7 +76,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ✅ (PR #81) |
 | 2 | **43 s1c**: which stay a guest is on (invite picker + "Your stay") | 43 s1b | ✅ (PR #82) |
 | 2 | **41 s2**: transcripts, approved summaries and steps, and the connector's side of them (Claude Security scan) | 41 s1 | 🔨 (PR #93) |
-| 2 | **41 s2b**: automatic transcripts for the family channel | 41 s2 | 🔨 (PR #TBD) |
+| 2 | **41 s2b**: automatic transcripts for the family channel | 41 s2 | 🔨 (PR #97) |
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
 | 3 | **42 s2**: statements | 42 s1 | ✅ (PR #94) |
 | 3 | **43 s2a**: booking tools: request, cancel, approve, decline (Claude Security scan) | 43 s1b | ✅ (PR #83) |

@@ -1,7 +1,7 @@
 # 41 — How-To Videos
 
 **Phase**: 2 · **Depends on**: nothing to build. Agent access comes through [43](43-agent-connector.md).
-**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. **Slice 2 (transcripts, approved steps, and the connector's side) built in PR #93**; its migration isn't applied to prod, and its eval with the real model hasn't run yet. **Slice 2b (automatic transcripts for the family channel) built in its own PR**, stacked on #93; the channel has never been connected, so nothing has run against the real YouTube yet. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
+**Status**: 🚧 **slice 1 ✅ shipped (PR #70, reviewer Good to merge 2026-11-29).** Migration not yet applied to prod; the channel connect and test upload are the first post-merge steps. **Slice 2 (transcripts, approved steps, and the connector's side) built in PR #93**; its migration isn't applied to prod, and its eval with the real model hasn't run yet. **Slice 2b (automatic transcripts for the family channel) built in PR #97**, stacked on #93; the channel has never been connected, so nothing has run against the real YouTube yet. Signed off by Dan (PR #63 merged 2026-11-28); Dad's request 2026-11-17.
 **Parallel-safe with**: most PRDs. It adds one table and a section on the property detail page. **Merge slice 1 before [43](43-agent-connector.md) slice 1b starts**, because 1b refactors property-page queries. **Owner actions before slice 1:** create the YouTube Brand channel and the Google Cloud project (YouTube Data API, OAuth consent screen published to Production), and turn on 2-step verification for both Google accounts.
 
 ---
@@ -244,7 +244,7 @@ All on scratch databases with made-up people and videos.
 - Slice 2b: automatic captions for the family channel, as Dan decided on 2026-12-29.
 - Not checked: whether a profile that added a video can be deleted, since the guard refuses a change to `added_by`.
 
-## Implementation (slice 2b: automatic transcripts, built 2026-12-29)
+## Implementation (slice 2b: automatic transcripts, built 2026-12-29, PR #97)
 
 A video on the family channel gets its transcript from YouTube's captions, whether it was uploaded through the site or added by link, and whenever it was added. Everything else is pasted, as before.
 
