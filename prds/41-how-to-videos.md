@@ -66,7 +66,7 @@ Reviewed 2026-11-28. Site uploads add a few new risks. None reach family data in
 ## Transcript → summary → agent-ready (the core of this PRD)
 
 For each video:
-1. **Transcript.** Pulled from YouTube's auto-generated captions once they're ready (usually minutes to hours after upload). There are two ways to get it. **Only the second is built** (see slice 2's Implementation: the first needs a wider YouTube permission, and that's Dan's decision):
+1. **Transcript.** Pulled from YouTube's auto-generated captions once they're ready (usually minutes to hours after upload). There are two ways to get it. Slice 2 builds the second; slice 2b adds the first (Dan's decision, 2026-12-29):
    - **Automatic:** the Data API `captions.download` called with the channel owner's OAuth token. This needs a stored refresh token with the `youtube.force-ssl` scope, which also lets the holder manage the channel. That's a standing credential, so keep it server-only, scoped to the Brand channel (never Dan's personal account), and document how to revoke it.
    - **Manual fallback:** download the caption file in YouTube Studio and paste it into the site. Always available, and the fallback if the API path doesn't pan out.
 2. **Summary.** Claude turns the transcript into:
@@ -205,7 +205,7 @@ A person asks their agent "how do I clean the grill?" and gets the approved step
 - **Checks** `supabase/tests/prd41-s2.sql`, `evals/agent-connector/how-to.mjs`, `evals/videos/steps-check.mts`, `evals/videos/steps-eval.mts`.
 
 ### Decisions made during build
-- **Transcripts are pasted, for every video.** Automatic captions would need the `youtube.force-ssl` permission, which can also edit and delete the channel's videos, and they'd only cover the family channel. Not built and not requested. **Open for Dan.**
+- **In this slice transcripts are pasted, for every video,** with no new YouTube permission. **Dan's decision, 2026-12-29:** transcripts for the family channel's videos will also be fetched automatically, with the `youtube.force-ssl` permission, in a PR of its own (slice 2b).
 - **Drafts and approved steps are kept apart.** `property_video_drafts` is readable only by family members in a browser. `property_videos` holds only approved steps, and nobody writes them there: approving copies them from the draft. So the database itself decides who can read a draft, not only the page and the tools.
 - **The database enforces approval**, for every caller. Changing the draft takes the approved steps down. Approving is by the person signed in, in their own name. An agent can't do it. If the approver's name is ever removed, the steps go back to a draft.
 - **The history** keeps the words of approved steps only. For a draft it says that it changed.
@@ -241,5 +241,5 @@ All on scratch databases with made-up people and videos.
 
 ### Follow-ups
 - Run `npx tsx --env-file=.env.local evals/videos/steps-eval.mts` and record the GATE line here. The PRD asked for real transcripts; these five are made up, because the repo is public.
-- Dan's decision on automatic captions.
+- Slice 2b: automatic captions for the family channel, as Dan decided on 2026-12-29.
 - Not checked: whether a profile that added a video can be deleted, since the guard refuses a change to `added_by`.
