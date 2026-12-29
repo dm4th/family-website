@@ -3,11 +3,13 @@ import { fetchPropertyVideos } from "@/lib/properties";
 import { Markdown } from "@/components/markdown";
 import { SectionRule } from "@/components/shell";
 import { youTubeUploadConfigured } from "@/lib/youtube/channel";
+import { readNotes, warningsFor, type VideoSteps } from "@/lib/videos/steps";
+import { suggestionsConfigured } from "@/lib/videos/suggest-steps";
 import { AddVideoSheet } from "./add-video-sheet";
 import { VideoTile, type VideoTileData } from "./video-tile";
 
 /**
- * How-To Videos on the property page (PRD 41, slice 1).
+ * How-To Videos on the property page (PRD 41).
  *
  * Guests granted the property see the videos (RLS returns them); with nothing
  * on file they see no section at all. Members always see it, so the Add button
@@ -63,6 +65,14 @@ export async function HowToVideosSection({
         ) : (
           <div className="grid gap-x-10 gap-y-12 md:grid-cols-2">
             {videos.map((v, i) => {
+              const content: VideoSteps = {
+                summary: v.summary,
+                steps: v.steps,
+                timing_tags: v.timing_tags,
+                equipment: v.equipment,
+              };
+              const approved = v.summary_status === "approved";
+              const notes = readNotes(v.review_notes);
               const tile: VideoTileData = {
                 id: v.id as string,
                 youtubeId: v.youtube_id as string,
@@ -70,6 +80,20 @@ export async function HowToVideosSection({
                 description: (v.description as string | null) ?? null,
                 processingStatus: v.processing_status as VideoTileData["processingStatus"],
                 transcript: (v.transcript as string | null) ?? null,
+                // A draft and what to check in it are for members. A guest's
+                // browser isn't sent them.
+                steps: isGuest
+                  ? approved
+                    ? { content, approved, warnings: [], quotes: {} }
+                    : null
+                  : {
+                      content,
+                      approved,
+                      warnings: warningsFor(v.transcript, content, notes),
+                      quotes: Object.fromEntries(
+                        notes.flatMap((n) => (n.kind === "step" ? [[n.step, n.quote]] : [])),
+                      ),
+                    },
               };
               return (
                 <VideoTile
@@ -82,6 +106,7 @@ export async function HowToVideosSection({
                     ) : null
                   }
                   canEdit={!isGuest}
+                  canSuggest={suggestionsConfigured()}
                   canRemove={
                     !isGuest &&
                     (canManage ||

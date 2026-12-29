@@ -48,7 +48,7 @@ const INVITE_TOOLS = ["invite_member", "invite_guest", "set_property_status"];
 const WRITE_TOOLS = [...BOOKING_TOOLS, ...EDIT_TOOLS, ...INVITE_TOOLS];
 const SITE_ADMIN_TOOLS = ["list_members", "list_feedback"];
 const FAMILY_TOOLS = ["list_pending_requests", "search_directory", "get_person", "search_family_history"];
-const EVERYONE_TOOLS = ["whoami", "list_properties", "get_property", "search_how_to", "get_calendar", "get_availability"];
+const EVERYONE_TOOLS = ["whoami", "list_properties", "get_property", "search_how_to", "get_video_transcript", "get_calendar", "get_availability"];
 
 /** Each line of a tool's text must be on the page (Markdown marks aside). */
 function allOnPage(value, page, skip = []) {
@@ -96,7 +96,7 @@ for (const [who, n] of Object.entries(PEOPLE)) {
     const p = got.property;
     same(`${who}: get_property ${slug} contacts`, Object.values(p.contacts).flat().map((c) => c.id), idsOn(page, 8));
     same(`${who}: get_property ${slug} videos`, p.how_to_videos.map((v) => v.id), idsOn(page, 9));
-    const lost = allOnPage({ ...p, how_to_videos: p.how_to_videos.map((v) => v.title) }, page, ["page_url", "id", "status"]);
+    const lost = allOnPage({ ...p, how_to_videos: p.how_to_videos.map((v) => v.title.text) }, page, ["page_url", "id", "status"]);
     check(lost.length === 0, `${who}: get_property ${slug} says nothing the page doesn't`, lost);
   }
   const one = (await call(n, "get_property", { property: "Property One" })).property;
@@ -106,6 +106,12 @@ for (const [who, n] of Object.entries(PEOPLE)) {
   const water = await call(n, "search_how_to", { query: "WATER", limit: 50 });
   same(`${who}: search_how_to only looks at listed properties`, water.results.map((r) => r.property.slug), list.map((p) => p.slug).filter((s) => ["p43-one", "p43-two"].includes(s)));
   same(`${who}: search_how_to sources`, water.results.filter((r) => r.property.slug === "p43-one").map((r) => r.source), ["how_to", "video", "contact"]);
+
+  // A transcript nobody has turned into approved steps: given, and marked as unreviewed.
+  const clip = await call(n, "get_video_transcript", { video_id: id(9, 1) });
+  check(clip.steps_approved === false && !clip.steps && clip.transcript.reviewed === false && clip.transcript.text === "video-transcript-text" && clip.transcript.about_unreviewed, `${who}: get_video_transcript, marked as unreviewed`, clip);
+  const other = await call(n, "get_video_transcript", { video_id: id(9, 2) });
+  check(guest ? other.isError && !other.title : other.title.text === "Starting the pump", `${who}: another property's video ${guest ? "refused" : "found"}`, other);
 
   // ---- Calendar
   const cal = await call(n, "get_calendar", whole);
@@ -251,7 +257,7 @@ for (const [who, n] of Object.entries(PEOPLE)) {
 
 // ---- What no tool ever says, to anyone
 const said = everything.join("\n");
-for (const secret of ["booking-notes-text", "video-description-text", "video-transcript-text", "trust-document-title",
+for (const secret of ["booking-notes-text", "video-description-text", "trust-document-title",
   "555-0101", "555-0102", "p43-1@test.local\",\"b", "1901-02-03", "1970-06-07", "Not archival"]) {
   check(!said.includes(secret), `no tool says "${secret}"`);
 }
@@ -259,7 +265,7 @@ check(!/token=|signedURL/.test(said), "no signed file links");
 
 // ---- Audit: one row per call, right person, right agent
 const calls = everything.length;
-check(Number(sql("select count(*) from agent_tool_calls")) === calls && sql("select count(distinct tool) from agent_tool_calls") === "11", `one audit row per call (${calls})`, sql("select tool, count(*) from agent_tool_calls group by 1"));
+check(Number(sql("select count(*) from agent_tool_calls")) === calls && sql("select count(distinct tool) from agent_tool_calls") === "12", `one audit row per call (${calls})`, sql("select tool, count(*) from agent_tool_calls group by 1"));
 check(sql(`select count(*) from agent_tool_calls where client_id <> '${id("e", 1)}' or args_hash is null`) === "0", "every row names the agent and hashes the arguments");
 check(Number(sql("select count(*) from agent_tool_calls where status = 'refused'")) > 0, "refusals are recorded as refused");
 

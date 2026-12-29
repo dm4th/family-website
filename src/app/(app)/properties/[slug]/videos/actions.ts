@@ -5,7 +5,7 @@
  *
  * A pasted link is saved by the database's own rules, which a member's agent
  * shares (PRD 47 s2, src/lib/property-changes.ts). The rest: authenticate, refuse
- * guests (RLS refuses them too), validate, write, `recordRevision`. Two things
+ * guests (RLS refuses them too), validate, write, `recordRevision`. Three things
  * are particular to videos:
  *
  *   * Site uploads. `startVideoUpload` opens a resumable upload session on the
@@ -16,6 +16,9 @@
  *   * Unlinking, not deleting. "Remove" deletes our row; the video stays on the
  *     channel for a manager to delete in YouTube Studio (PRD 41: no delete
  *     permission needed).
+ *   * Steps (slice 2). Suggested by Claude or typed, always a draft until a person
+ *     approves exactly what they were shown. The database decides what counts as
+ *     approved (20270101000001) and writes the history.
  */
 
 import { revalidatePath } from "next/cache";
@@ -25,6 +28,8 @@ import { createClient } from "@/lib/supabase/server";
 import { resolveViewer } from "@/lib/guest";
 import { saveChange } from "@/lib/property-changes";
 import { recordRevision } from "@/lib/revisions";
+import { suggestSteps } from "@/lib/videos/suggest-steps";
+import { tidySteps, type ReviewNote, type VideoSteps } from "@/lib/videos/steps";
 import {
   MAX_UPLOAD_BYTES,
   UPLOADS_PER_DAY,
@@ -524,7 +529,8 @@ export async function saveVideoTranscript(
   if (!member.ok) return { status: "error", message: member.message };
   const { supabase, userId } = member;
 
-  const transcript = readText(formData, "transcript");
+  // A form sends each line break as two characters.
+  const transcript = readText(formData, "transcript")?.replace(/\r\n?/g, "\n") ?? null;
   if (transcript && transcript.length > TRANSCRIPT_MAX) {
     return { status: "error", message: "That transcript is too long to save." };
   }
@@ -560,6 +566,101 @@ export async function saveVideoTranscript(
     status: "saved",
     message: transcript ? "Transcript saved." : "Transcript removed.",
   };
+}
+
+/** Save steps through the database's rule. `was` is what the person had in front of them. */
+async function storeSteps(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  videoId: string,
+  was: VideoSteps,
+  content: VideoSteps,
+  approve: boolean,
+  notes: ReviewNote[] | null,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const { data, error } = await supabase.rpc("save_video_steps", {
+    p_video: videoId,
+    p_was: was,
+    p_new: content,
+    p_approve: approve,
+    p_notes: notes,
+  });
+  if (error || !data) {
+    console.error("[videos] save_video_steps failed", error?.code, error?.message);
+    return { ok: false, message: "Couldn't save the steps. Please try again." };
+  }
+  return data as { ok: true } | { ok: false; message: string };
+}
+
+/** Ask Claude for steps from the transcript, and keep them as a draft. */
+export async function suggestVideoSteps(
+  videoId: string,
+  propertySlug: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const member = await requireMember();
+  if (!member.ok) return member;
+  const { supabase } = member;
+
+  const { data: video } = await supabase
+    .from("property_videos")
+    .select("title, transcript, summary, steps, timing_tags, equipment")
+    .eq("id", videoId)
+    .maybeSingle();
+  if (!video) return { ok: false, message: "Video not found." };
+  if (!video.transcript) {
+    return { ok: false, message: "Add the transcript first. The steps come from it." };
+  }
+  const suggestion = await suggestSteps(video.title as string, video.transcript as string);
+  if (!suggestion.ok) return suggestion;
+
+  // It takes a while: if someone wrote steps meanwhile, theirs stay.
+  const was: VideoSteps = {
+    summary: video.summary,
+    steps: video.steps,
+    timing_tags: video.timing_tags,
+    equipment: video.equipment,
+  };
+  const saved = await storeSteps(supabase, videoId, was, suggestion.content, false, suggestion.notes);
+  if (saved.ok) revalidateVideos(propertySlug);
+  return saved;
+}
+
+/** Approve the steps as shown, changing nothing. */
+export async function approveVideoSteps(
+  videoId: string,
+  propertySlug: string,
+  shown: VideoSteps,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const member = await requireMember();
+  if (!member.ok) return member;
+  const saved = await storeSteps(member.supabase, videoId, shown, shown, true, null);
+  if (saved.ok) revalidateVideos(propertySlug);
+  return saved;
+}
+
+/** Save what someone typed, as a draft or approved in their name. */
+export async function saveVideoSteps(
+  videoId: string,
+  propertySlug: string,
+  was: VideoSteps,
+  _prev: VideoFormState,
+  formData: FormData,
+): Promise<VideoFormState> {
+  const member = await requireMember();
+  if (!member.ok) return { status: "error", message: member.message };
+
+  const tidied = tidySteps({
+    summary: readText(formData, "summary") ?? "",
+    steps: readText(formData, "steps") ?? "",
+    timingTags: formData.getAll("timing").filter((t) => typeof t === "string"),
+    equipment: readText(formData, "equipment") ?? "",
+  });
+  if (!tidied.ok) return { status: "error", message: tidied.message };
+  const approve = formData.get("then") === "approve";
+
+  const saved = await storeSteps(member.supabase, videoId, was, tidied.steps, approve, null);
+  if (!saved.ok) return { status: "error", message: saved.message };
+  revalidateVideos(propertySlug);
+  return { status: "saved", message: approve ? "Steps approved." : "Draft saved." };
 }
 
 export async function removeVideo(

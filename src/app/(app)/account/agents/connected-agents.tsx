@@ -36,6 +36,7 @@ const TOOL_LABEL: Record<string, string> = {
   list_properties: "Listed the properties",
   get_property: "Read a property's page",
   search_how_to: "Searched the property how-tos",
+  get_video_transcript: "Read a how-to video's transcript",
   get_calendar: "Read the calendar",
   get_availability: "Checked which dates are free",
   list_pending_requests: "Read the requests waiting for approval",

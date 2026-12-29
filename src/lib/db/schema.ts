@@ -1009,6 +1009,8 @@ export const propertyVideos = pgTable(
     approvedBy: uuid("approved_by").references(() => profiles.id, {
       onDelete: "set null",
     }),
+    /** For whoever reviews a draft: see ReviewNote in src/lib/videos/steps.ts. */
+    reviewNotes: jsonb("review_notes").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
     addedBy: uuid("added_by").references(() => profiles.id, {
       onDelete: "set null",
     }),
