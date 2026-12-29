@@ -77,7 +77,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 2 | **43 s1c**: which stay a guest is on (invite picker + "Your stay") | 43 s1b | ✅ (PR #82) |
 | 2 | **41 s2**: transcripts + approved summaries | 41 s1 | ⬜ |
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
-| 3 | **42 s2**: statements | 42 s1 | 🔨 in progress |
+| 3 | **42 s2**: statements | 42 s1 | 🔨 (PR #94) |
 | 3 | **43 s2a**: booking tools: request, cancel, approve, decline (Claude Security scan) | 43 s1b | ✅ (PR #83) |
 | 3 | **43 s2c**: agents change things only through the connector (migration `20261227000003_agent_writes_through_connector.sql`). Ships before 43 s2b, and before more of the family connects an agent | 43 s2a | ✅ (PR #85) |
 | 3 | **43 s2b**: property edits, reminders and feedback (Claude Security scan) | 43 s2a | ✅ (PR #84) |

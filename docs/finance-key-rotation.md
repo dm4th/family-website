@@ -2,11 +2,11 @@
 
 PRD 42. For Dan. Allow about 20 minutes, at a quiet time.
 
-`FINANCE_KEK` is the master key for every member's My Finances vault. Each file has its own key, and those keys are stored wrapped by this one. It lives in Vercel's **Production** environment and nowhere else on the site.
+`FINANCE_KEK` is the master key for every member's My Finances vault. Each file, and each saved version of a statement line, has its own key, and those keys are stored wrapped by this one. It lives in Vercel's **Production** environment and nowhere else on the site.
 
 ## Keep your own copy
 
-**If this key is lost, every file in every vault is lost.** There is no reset. Keep a copy in a password manager entry only you can open, together with its version number. Do this before anyone uploads anything real. Vercel can't show you a value that was saved as Sensitive, so don't rely on reading it back.
+**If this key is lost, every file and every statement in every vault is lost.** There is no reset. Keep a copy in a password manager entry only you can open, together with its version number. Do this before anyone uploads anything real. Vercel can't show you a value that was saved as Sensitive, so don't rely on reading it back.
 
 The key is 32 random bytes, written as base64 (`openssl rand -base64 32`) or as 64 hex digits. Anything else is refused, and the page says My Finances isn't set up.
 
@@ -31,7 +31,7 @@ The version starts at 1 when `FINANCE_KEK_VERSION` isn't set. The example goes f
    | `FINANCE_KEK_OLD` | the old key |
    | `FINANCE_KEK_OLD_VERSION` | `1` |
 
-3. **Redeploy** production. Open My Finances and one file. Everything should still work, because the site can read both versions. New uploads already use version 2.
+3. **Redeploy** production. Open My Finances, one file and one statement. Everything should still work, because the site can read both versions. New uploads already use version 2.
 4. **Dry run**, on a machine you trust, from an up-to-date checkout of `main`. It changes nothing. Put the four values above and `DATABASE_URL` in the environment for this one terminal only, never in a file in the repo:
 
    ```bash
@@ -48,15 +48,23 @@ The version starts at 1 when `FINANCE_KEK_VERSION` isn't set. The example goes f
    ```sql
    select 'documents' as what, kek_version, count(*) from personal_finance_documents group by 2
    union all
-   select 'shares', kek_version, count(*) from personal_finance_shares group by 2;
+   select 'shares', kek_version, count(*) from personal_finance_shares group by 2
+   union all
+   select 'lines', kek_version, count(*) from personal_finance_items group by 2
+   union all
+   select 'earlier lines', kek_version, count(*) from personal_finance_item_versions group by 2;
    ```
 
    Only rows the script listed as skipped should still say version 1.
-7. **Remove** `FINANCE_KEK_OLD` and `FINANCE_KEK_OLD_VERSION` from Vercel, redeploy, and open one file again.
+7. **Remove** `FINANCE_KEK_OLD` and `FINANCE_KEK_OLD_VERSION` from Vercel, redeploy, and open one file and one statement again.
 8. Close the terminal. Keep the old key in the password manager for as long as you keep database backups from before the rotation.
 
 ## What to expect
 
-- **Skipped rows.** The script lists any document or share it can't open and leaves it alone. The site can't open those either. They are damaged, or were written straight into the database. Don't edit them to make them pass; find out where they came from.
-- **"Not one row opened with FINANCE_KEK_OLD."** The old key or its version is wrong. Nothing was changed.
+- **Skipped rows.** The script lists any document, statement line or share it can't open and leaves it alone. The site can't open those either. They are damaged, or were written straight into the database. Don't edit them to make them pass; find out where they came from.
+- **"Not one row opened with FINANCE_KEK_OLD."** The old key or its version is wrong. Nothing was changed. You will also see this if you run it again after a rotation that skipped rows: only those rows are left, and there is nothing more to do.
 - **New-browser emails.** Everyone gets one "new browser" email the next time they open My Finances, because the site recognizes browsers using the master key. Warn the family first.
+
+## Testing the script
+
+`npx tsx evals/finance-crypto/rotation.ts` runs the real script against a scratch local database with throwaway keys and made-up rows. Its header says how to set one up. It refuses anything but a local server.

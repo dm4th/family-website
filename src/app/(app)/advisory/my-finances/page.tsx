@@ -1,6 +1,5 @@
 import Link from "next/link";
 
-import { RequireStrongSession } from "@/components/auth/require-strong-session";
 import { Button } from "@/components/ui/button";
 import {
   ActivityDigest,
@@ -13,6 +12,7 @@ import {
   PanelHeader,
   PanelTitle,
   SectionRule,
+  StatLine,
 } from "@/components/shell";
 import { formatLongDate, formatShortDate } from "@/lib/dates";
 import { resolveViewer } from "@/lib/guest";
@@ -23,11 +23,19 @@ import {
   financeSectionLabel,
   formatFileSize,
 } from "@/lib/personal-finance/shared";
+import { formatMoneyShort } from "@/lib/personal-finance/money";
+import { loadStatements, type Statements } from "@/lib/personal-finance/items";
 import {
-  REFUSAL_MESSAGES,
+  STATEMENT_SECTIONS,
+  yearTotal,
+  yearsOf,
+  type StatementSection,
+} from "@/lib/personal-finance/statements";
+import {
   loadDocuments,
   loadEvents,
   loadShares,
+  mayDecrypt,
   openVault,
   type FinanceDocument,
   type FinanceEventRow,
@@ -38,12 +46,13 @@ import {
   OpenDocumentName,
   ReplaceDocumentButton,
 } from "./document-controls";
-import { RegisterDevice } from "./register-device";
+import { NetWorthSummary, UnreadableNotice } from "./net-worth-summary";
 import { SectionUpload } from "./section-upload";
 import { SharePanel } from "./share-panel";
+import { FinanceGate, VaultRefused } from "./vault-gate";
 
-// Advisory mode: one person's own papers (PRD 42). The register of sections is
-// the dominant module; sharing and the record sit beneath it.
+// Advisory mode: one person's own papers (PRD 42). Their statements at a glance
+// lead, then the register of documents; sharing and the record sit beneath.
 
 export const dynamic = "force-dynamic";
 
@@ -73,63 +82,32 @@ export default async function MyFinancesPage({
             : "Your own estate plan, income, expenses and balance sheet. Only you can open them, plus anyone you share with by name."
         }
       />
-      <RequireStrongSession noAuthenticator={<FinancesNeedAuthenticator />}>
+      <FinanceGate>
         <VaultContents activityPage={activityPage} />
-      </RequireStrongSession>
+      </FinanceGate>
     </div>
-  );
-}
-
-function FinancesNeedAuthenticator() {
-  return (
-    <BriefingPanel className="max-w-2xl">
-      <PanelHeader>
-        <PanelEyebrow>One-time setup</PanelEyebrow>
-        <PanelTitle>Your finances need an authenticator app.</PanelTitle>
-      </PanelHeader>
-      <PanelBody>
-        <div className="flex max-w-prose flex-col gap-4 text-base leading-relaxed text-foreground-muted">
-          <p>
-            That&rsquo;s as well as your usual sign-in. A passkey alone
-            isn&rsquo;t enough here, because anyone who got into your email
-            could add one of their own. With an authenticator app set up,
-            nobody can add a passkey without a code from it.
-          </p>
-          <p>
-            On an iPhone, the built-in Passwords app does the job. Setup takes
-            a couple of minutes, and after that Face ID opens this page.
-          </p>
-        </div>
-        <Button asChild className="self-start">
-          <Link href="/account/security">Set Up Authenticator App</Link>
-        </Button>
-      </PanelBody>
-    </BriefingPanel>
   );
 }
 
 async function VaultContents({ activityPage }: { activityPage: number }) {
   const opened = await openVault();
-  if (!opened.ok) {
-    return (
-      <BriefingPanel className="max-w-2xl">
-        {opened.reason === "new-device" ? (
-          <RegisterDevice />
-        ) : (
-          <p className="text-base text-foreground-muted">
-            {REFUSAL_MESSAGES[opened.reason]}
-          </p>
-        )}
-      </BriefingPanel>
-    );
-  }
+  if (!opened.ok) return <VaultRefused reason={opened.reason} />;
   const { vault } = opened;
 
   const shares = await loadShares(vault);
-  const [documents, { data: sharedOwners }] = await Promise.all([
-    loadDocuments(vault, shares),
-    vault.supabase.rpc("personal_finance_shared_owners"),
-  ]);
+  const [documents, { data: sharedOwners }, statements, sharedStatements] =
+    await Promise.all([
+      loadDocuments(vault, shares),
+      vault.supabase.rpc("personal_finance_shared_owners"),
+      loadStatements(vault, shares, vault.userId, STATEMENT_SECTIONS),
+      // Only whether there is one. Someone else's figures are read when their
+      // statement is opened, and that is logged.
+      vault.supabase
+        .from("personal_finance_items")
+        .select("owner_id, section")
+        .neq("owner_id", vault.userId)
+        .returns<{ owner_id: string; section: StatementSection }[]>(),
+    ]);
   const mine = documents.filter((d) => d.ownerId === vault.userId);
   const received = ((sharedOwners ?? []) as {
     owner_id: string;
@@ -142,11 +120,21 @@ async function VaultContents({ activityPage }: { activityPage: number }) {
         .filter((s) => s.owner_id === owner.owner_id)
         .map((s) => s.section),
       documents: documents.filter((d) => d.ownerId === owner.owner_id),
+      statements: new Set(
+        (sharedStatements.data ?? [])
+          .filter(
+            (i) =>
+              i.owner_id === owner.owner_id &&
+              mayDecrypt(vault, shares, i.owner_id, i.section),
+          )
+          .map((i) => i.section),
+      ),
     }))
     .filter((owner) => owner.sections.length > 0);
 
   return (
     <div className="flex flex-col gap-10">
+      {!vault.isGuest && <AtAGlance statements={statements} />}
       {!vault.isGuest && <OwnRegister documents={mine} />}
       {received.map((owner) => (
         <SharedRegister key={owner.id} {...owner} />
@@ -163,11 +151,65 @@ async function VaultContents({ activityPage }: { activityPage: number }) {
         <OwnerControls
           vault={vault}
           documents={mine}
+          statements={statements}
           shares={shares.filter((s) => s.owner_id === vault.userId)}
           activityPage={activityPage}
         />
       )}
     </div>
+  );
+}
+
+const BALANCE_SHEET_PATH = `${FINANCE_PATH}/balance-sheet`;
+const INCOME_EXPENSES_PATH = `${FINANCE_PATH}/income-expenses`;
+
+function AtAGlance({ statements }: { statements: Statements }) {
+  const { balance, income, expenses, unreadable } = statements;
+  const year = yearsOf([...income, ...expenses])[0];
+  const empty = balance.length === 0 && !year;
+  const thisYear = year && (
+    <StatLine
+      label={`${year} income less expenses`}
+      value={formatMoneyShort(yearTotal(income, year) - yearTotal(expenses, year))}
+    />
+  );
+  return (
+    <BriefingPanel>
+      <PanelHeader>
+        <PanelEyebrow>Statements</PanelEyebrow>
+        <PanelTitle>At a Glance</PanelTitle>
+        {empty && (
+          <PanelDescription>
+            Keep a simple balance sheet, and a note of what comes in and goes
+            out. Update them a few times a year and your net worth over time
+            appears here. Figures, names and notes are encrypted before
+            they&rsquo;re stored.
+          </PanelDescription>
+        )}
+      </PanelHeader>
+      <PanelBody>
+        <UnreadableNotice
+          count={unreadable.balance_sheet + unreadable.income + unreadable.expenses}
+        />
+        {balance.length > 0 ? (
+          <NetWorthSummary lines={balance}>{thisYear}</NetWorthSummary>
+        ) : (
+          thisYear
+        )}
+        <div className="flex flex-wrap gap-3">
+          <Button asChild variant="outline">
+            <Link href={BALANCE_SHEET_PATH}>
+              {balance.length > 0 ? "Open Balance Sheet" : "Start a Balance Sheet"}
+            </Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link href={INCOME_EXPENSES_PATH}>
+              {year ? "Open Income and Expenses" : "Start Income and Expenses"}
+            </Link>
+          </Button>
+        </div>
+      </PanelBody>
+    </BriefingPanel>
   );
 }
 
@@ -276,12 +318,21 @@ function SharedRegister({
   name,
   sections,
   documents,
+  statements,
+  id,
 }: {
+  id: string;
   name: string;
   sections: (string | null)[];
   documents: FinanceDocument[];
+  /** The shared sections that have a statement to open. */
+  statements: Set<StatementSection>;
 }) {
   const everything = sections.includes(null);
+  const flows = [
+    statements.has("income") && "Income",
+    statements.has("expenses") && "Expenses",
+  ].filter(Boolean);
   return (
     <BriefingPanel>
       <PanelHeader>
@@ -293,8 +344,27 @@ function SharedRegister({
         </PanelDescription>
       </PanelHeader>
       <PanelBody>
+        {statements.size > 0 && (
+          <div className="flex flex-wrap gap-3">
+            {/* Not prefetched: opening one is logged. */}
+            {statements.has("balance_sheet") && (
+              <Button asChild variant="outline">
+                <Link href={`${BALANCE_SHEET_PATH}?owner=${id}`} prefetch={false}>
+                  Open Balance Sheet
+                </Link>
+              </Button>
+            )}
+            {flows.length > 0 && (
+              <Button asChild variant="outline">
+                <Link href={`${INCOME_EXPENSES_PATH}?owner=${id}`} prefetch={false}>
+                  Open {flows.join(" and ")}
+                </Link>
+              </Button>
+            )}
+          </div>
+        )}
         {documents.length === 0 ? (
-          <p className="text-sm text-foreground-subtle">Nothing here yet.</p>
+          statements.size === 0 && <p className="text-sm text-foreground-subtle">Nothing here yet.</p>
         ) : (
           FINANCE_SECTIONS.map((section) => ({
             ...section,
@@ -326,15 +396,16 @@ function activityHref(page: number): string {
 
 function eventTitle(
   e: FinanceEventRow,
-  documentNames: Map<string, string>,
+  names: Map<string, string>,
   nameOf: (id: string | null) => string,
 ): string {
   // Names are encrypted and go when a document does, so the log can't say
   // what a removed file was called.
   const doc =
-    (e.document_id && documentNames.get(e.document_id)) ||
+    (e.document_id && names.get(e.document_id)) ||
     `a document since removed from ${financeSectionLabel(e.section)}`;
   const what = financeSectionLabel(e.section);
+  const line = (e.item_id && names.get(e.item_id)) || "a line since removed";
   switch (e.event) {
     case "uploaded":
       return `Added ${doc}`;
@@ -350,17 +421,27 @@ function eventTitle(
       return `Stopped sharing ${what} with ${nameOf(e.grantee_id)}`;
     case "new_device":
       return "Opened this page from a new browser";
+    case "item_added":
+      return `Added ${line} to ${what}`;
+    case "item_changed":
+      return `Changed ${line} in ${what}`;
+    case "item_removed":
+      return `Removed a line from ${what}`;
+    case "statement_viewed":
+      return `Opened the ${what} statement`;
   }
 }
 
 async function OwnerControls({
   vault,
   documents,
+  statements,
   shares,
   activityPage,
 }: {
   vault: Vault;
   documents: FinanceDocument[];
+  statements: Statements;
   shares: Awaited<ReturnType<typeof loadShares>>;
   activityPage: number;
 }) {
@@ -383,7 +464,14 @@ async function OwnerControls({
     (profiles ?? []).map((p) => [p.id, p.full_name?.trim() || p.email]),
   );
   const nameOf = (id: string | null) => (id && names.get(id)) || "Someone";
-  const documentNames = new Map(documents.map((d) => [d.id, d.name]));
+  const entryNames = new Map(
+    [
+      ...documents,
+      ...statements.balance,
+      ...statements.income,
+      ...statements.expenses,
+    ].map((entry) => [entry.id, entry.name]),
+  );
 
   return (
     <>
@@ -417,8 +505,9 @@ async function OwnerControls({
               {activityPage === 0 ? "Recent Activity" : "Older Activity"}
             </PanelTitle>
             <PanelDescription>
-              Every addition, open, share and removal. Only you can see this,
-              and nothing can be edited out of it.
+              Every addition, change, share and removal, every file opened, and
+              each time someone else opens your statements. Only you can see
+              this, and nothing can be edited out of it.
             </PanelDescription>
           </PanelHeader>
           {events.length === 0 ? (
@@ -429,7 +518,7 @@ async function OwnerControls({
                 <ActivityDigestItem
                   key={e.id}
                   when={formatShortDate(e.created_at)}
-                  title={eventTitle(e, documentNames, nameOf)}
+                  title={eventTitle(e, entryNames, nameOf)}
                   by={e.actor_id === vault.userId ? "You" : nameOf(e.actor_id)}
                 />
               ))}
@@ -468,9 +557,11 @@ async function OwnerControls({
             managers.
           </p>
           <p>
-            Files and their names are encrypted before they&rsquo;re stored, and
-            the master key is kept somewhere else. A copy of the database, or a
-            backup, can&rsquo;t be read by itself.
+            Files, their names, and everything you type into a statement are
+            encrypted before they&rsquo;re stored, and the master key is kept
+            somewhere else. A copy of the database, or a backup, can&rsquo;t be
+            read by itself. It does show dates, sizes, how many lines each
+            statement has, and who shares with whom.
           </p>
           <p>
             There is one limit. The site has to hold that master key to open

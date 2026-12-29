@@ -204,6 +204,7 @@ export type FinanceEventRow = {
   event: FinanceEventKind;
   actor_id: string | null;
   document_id: string | null;
+  item_id: string | null;
   section: string | null;
   grantee_id: string | null;
   created_at: string;
@@ -222,7 +223,7 @@ export async function loadEvents(
   const from = page === 0 ? 0 : RECENT_EVENTS + (page - 1) * OLDER_EVENTS;
   const { data, error } = await vault.supabase
     .from("personal_finance_events")
-    .select("id, event, actor_id, document_id, section, grantee_id, created_at")
+    .select("id, event, actor_id, document_id, item_id, section, grantee_id, created_at")
     .order("created_at", { ascending: false })
     .order("id")
     .range(from, from + size) // One extra row, to know whether there are more.
