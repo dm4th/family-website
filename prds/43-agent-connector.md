@@ -322,7 +322,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **A decline can carry a note**, from the page or an agent. It's saved in `bookings.decline_note` and shown in the email as the reason.
 - **"via <agent>"** is recorded on every history entry an agent makes, by a trigger that reads the agent from the token. Approvals and declines have a history entry too, so that's where who did it, and through what, is found.
 - **Connected Agents** has plain labels for the four tools, and for "Preview only, nothing changed" and "Already done, nothing changed".
-- **Migrations** [20261227000001_agent_bookings.sql](../supabase/migrations/20261227000001_agent_bookings.sql) (on prod) and [20261227000002_booking_closed_homes.sql](../supabase/migrations/20261227000002_booking_closed_homes.sql) (not yet): the closed-home rules on the bookings table and on approving, and requests taking turns.
+- **Migrations** [20261227000001_agent_bookings.sql](../supabase/migrations/20261227000001_agent_bookings.sql) and [20261227000002_booking_closed_homes.sql](../supabase/migrations/20261227000002_booking_closed_homes.sql), both on prod since 2026-12-27. The second holds the closed-home rules on the bookings table and on approving, and requests taking turns.
 
 **The pattern for every agent write (2b follows this)**
 - **The database enforces it, not the route.** One database function per kind of write checks the confirmation, makes the change, writes the history entry and logs the call **in one transaction**. If the log row can't be written, nothing is.
@@ -349,7 +349,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - Walked in a browser against a scratch database: declining with a note at phone size, the maintenance hint, a retired home's calendar.
 - **Claude Security scan** of this branch's changes ran on 2026-12-27 (medium effort, all 32 changed files), and everything it raised is resolved.
 
-**Rollout:** the first migration is already on prod (2026-12-27, per the review of PR #83). Next: **deploy, then apply `20261227000002_booking_closed_homes.sql`.** Each step was run on a scratch database. The build on `main` works on the first migration. The new app works on the first alone (parity 222, bookings run 211) and on both (222 and 223). In the other order, a member's request at a home in maintenance would be refused until the deploy, because the older app doesn't know to send it to an admin. Until the second migration is in, a request at a retired home can still be approved, and the table's own closed-home rules aren't on.
+**Rollout (done 2026-12-27):** the first migration, then the deploy, then `20261227000002_booking_closed_homes.sql`, confirmed by Dan. Each step was run on a scratch database first: the older app on the first migration, and the new app on the first alone (parity 222, bookings run 211) and on both (222 and 223). The second went last because the older app doesn't know to send a member's request at a home in maintenance to an admin.
 
 **Open follow-ups**
 - No tool changes a stay's dates: cancel and ask again, as on the site.
