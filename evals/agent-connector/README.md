@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Nine suites, all run locally. None touches prod, and none can send real email:
+Ten suites, all run locally. None touches prod, and none can send real email:
 the site is given a dummy Resend key and a local address, where the emails are
 caught and compared. Anything the site asks of an outside address goes to a
 stand-in (`fake-youtube.mjs`).
@@ -62,6 +62,10 @@ disconnected session, garbage), the 503 when the role lookup fails, that a valid
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
+
+The mock writes a new `keys.json` when it starts, so don't start it while
+`parity.sh` is running from the same checkout. Delete the file afterwards:
+`parity.sh` makes its own.
 
 ## 3. Parity: tools against the site's own pages (slice 1b)
 
@@ -217,3 +221,25 @@ and nobody else. Never add a real video link. The database half (106 checks):
 supabase/tests/scratch-db.sh s47v
 psql -d s47v -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s2.sql
 ```
+
+## 10. The site's own HEIC uploads (PRD 47 slice 3)
+
+The database half (19 checks) needs only Postgres:
+
+```bash
+supabase/tests/scratch-db.sh s47s
+psql -d s47s -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s3.sql
+```
+
+The other two need the real Storage server from section 8. Run them the same way,
+with `SUITES="site-storage site-photos"`:
+
+- `site-storage.mjs` (55 checks): what each kind of person, and an agent, can do
+  with a staged photo through Storage itself.
+- `site-photos.mjs` (71 checks): adds photos on the site in a browser, from every
+  place that takes one, and looks at what's stored. It needs Playwright, like
+  `open-forms`. `SHOTS=<folder>` saves screenshots. `PRINTS_ONLY=1` stops after
+  JPEG, PNG, WebP and GIF, and prints a hash of each stored file, to compare one
+  build with another.
+
+`pictures.mjs` makes the made-up pictures both upload runs use.

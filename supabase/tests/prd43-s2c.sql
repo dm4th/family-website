@@ -178,9 +178,14 @@ select pg_temp.t(format('storage.objects, %s: agents get only their reserved pho
   from (values ('insert', 'a'::"char", 'add'), ('delete', 'd', 'delete')) k (cmd, polcmd, use);
 select pg_temp.t('storage.objects: changing or replacing a file stays closed to agents, with no exception',
     (select verdict = 'closed' from writable where name = 'storage.objects' and cmd = 'update'));
-select pg_temp.t('the staging bucket is open to no browser session: each of its policies needs the reservation',
-    count(*) = 3 and bool_and(coalesce(pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) like '%agent_photo_object(bucket_id, name%'))
-  from pg_policy where polrelid = 'storage.objects'::regclass and polname like 'photo-staging%';
+-- The staging bucket: an agent's reserved photos, and a person's own from the
+-- site (20270103000001), whose rule is false for any token with client_id.
+select pg_temp.t('the staging bucket: each policy needs an agent''s reservation, or a browser session''s own path',
+    count(*) = 6
+    and count(*) filter (where expr like '%agent_photo_object(bucket_id, name%') = 3
+    and count(*) filter (where expr like '%is_own_staged_photo(name)%') = 3)
+  from (select coalesce(pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) as expr
+          from pg_policy where polrelid = 'storage.objects'::regclass and polname like 'photo-staging%') p;
 
 -- Functions. Postgres won't let one marked stable or immutable write, so the
 -- ones to account for are the volatile ones, and any other that calls one.

@@ -4,36 +4,27 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FormStatus } from "@/components/form-status";
-import { createClient } from "@/lib/supabase/client";
-import {
-  PHOTOS_BUCKET,
-  MAX_PHOTO_BYTES,
-  generatePhotoPath,
-  isAllowedMime,
-  thumbPathFor,
-} from "@/lib/photo-utils";
-import { prepareImageForUpload } from "@/lib/image-resize";
-import { recordUploadedPhoto } from "@/app/(app)/photos/actions";
-
-type Attachment =
-  | { kind: "profile"; profileId: string }
-  | { kind: "property"; propertyId: string }
-  | { kind: "album"; albumId: string };
+import { MAX_PHOTO_BYTES, isAllowedMime, mimeFromFileName } from "@/lib/photo-utils";
+import { startPhotoBatch, uploadPhoto, type PhotoStep } from "@/lib/photo-upload";
+import type { PhotoAttachment } from "@/app/(app)/photos/actions";
 
 type Status =
   | { phase: "idle" }
-  | { phase: "uploading"; current: number; total: number }
-  | { phase: "error"; message: string }
-  | { phase: "done"; count: number };
+  | { phase: "uploading"; current: number; total: number; name: string; step: PhotoStep }
+  | { phase: "error"; messages: string[] }
+  | { phase: "done"; count: number; messages: string[] };
 
 const MAX_MB = Math.round(MAX_PHOTO_BYTES / 1024 / 1024);
+
+/** Some systems don't know HEIC and give it no type, so the name says. */
+const typeOf = (file: File) => file.type || mimeFromFileName(file.name) || "";
 
 export function PhotoUpload({
   attachment,
   label = "Add Photo",
   className,
 }: {
-  attachment: Attachment;
+  attachment: PhotoAttachment;
   label?: string;
   className?: string;
 }) {
@@ -44,96 +35,54 @@ export function PhotoUpload({
   const router = useRouter();
 
   function chooseFile() {
-    inputRef.current?.click();
+    const input = inputRef.current;
+    if (!input) return;
+    // Windows may not count HEIC as an image, and would leave it out of the
+    // list. Only there: naming it can stop a phone sending a JPEG by itself.
+    if (navigator.userAgent.includes("Windows")) input.accept = "image/*,.heic,.heif";
+    input.click();
   }
 
   async function upload(files: FileList | File[]) {
-    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    const list = Array.from(files).filter((f) => typeOf(f).startsWith("image/"));
     if (list.length === 0) {
-      setStatus({ phase: "error", message: "Only image files are supported." });
+      setStatus({ phase: "error", messages: ["Only image files are supported."] });
       return;
     }
 
-    setStatus({ phase: "uploading", current: 0, total: list.length });
-
-    const supabase = createClient();
+    startPhotoBatch();
     let succeeded = 0;
-    let lastError: string | null = null;
+    const problems: string[] = [];
 
-    for (let i = 0; i < list.length; i++) {
-      setStatus({ phase: "uploading", current: i + 1, total: list.length });
-      const file = list[i]!;
+    for (const [i, file] of list.entries()) {
+      const onStep = (step: PhotoStep) =>
+        setStatus({ phase: "uploading", current: i + 1, total: list.length, name: file.name, step });
+      onStep("uploading");
 
       if (file.size > MAX_PHOTO_BYTES) {
-        lastError = `${file.name}: file is larger than ${MAX_MB}MB.`;
+        problems.push(`${file.name}: file is larger than ${MAX_MB}MB.`);
         continue;
       }
-      if (!isAllowedMime(file.type)) {
-        lastError = `${file.name}: unsupported file type (${file.type}).`;
+      if (!isAllowedMime(typeOf(file))) {
+        problems.push(`${file.name}: unsupported file type (${file.type}).`);
         continue;
       }
-
-      // Downscale + re-encode in the browser before uploading (PRD 17). Turns
-      // a 9.2MB original into a sub-1MB stored object and yields a small thumb
-      // companion for avatars/grid tiles. Undecodable formats (HEIC) and GIFs
-      // pass through untouched.
-      const prepared = await prepareImageForUpload(file);
-      const storagePath = generatePhotoPath(prepared.outputName);
-
-      // Direct browser → Supabase Storage upload. This bypasses the Vercel
-      // Function 4.5MB body limit that breaks Server-Action file uploads
-      // in production.
-      const { error: uploadError } = await supabase.storage
-        .from(PHOTOS_BUCKET)
-        .upload(storagePath, prepared.display, {
-          contentType: prepared.contentType,
-          upsert: false,
-        });
-      if (uploadError) {
-        lastError = `${file.name}: ${uploadError.message}`;
-        continue;
+      try {
+        const result = await uploadPhoto(file, { attachment }, onStep);
+        if (result.ok) succeeded += 1;
+        else problems.push(`${file.name}: ${result.message}`);
+      } catch {
+        // One photo's failure never strands the rest.
+        problems.push(`${file.name}: We couldn't add that photo. Please try again.`);
       }
-
-      // Upload the thumbnail companion best-effort: a failure here only costs
-      // us the small rendition (callers fall back to the full object), so it
-      // must never fail the photo itself. supabase-js returns errors in the
-      // result rather than throwing, but the try/catch makes the guarantee
-      // airtight against an unexpected reject (e.g. network teardown).
-      if (prepared.thumb) {
-        try {
-          await supabase.storage
-            .from(PHOTOS_BUCKET)
-            .upload(thumbPathFor(storagePath), prepared.thumb, {
-              contentType: "image/jpeg",
-              upsert: false,
-            });
-        } catch {
-          // Swallow — the photo's display object is already stored.
-        }
-      }
-
-      // Persist the small metadata row via Server Action.
-      const result = await recordUploadedPhoto({
-        storagePath,
-        attachment,
-      });
-      if (!result.ok) {
-        lastError = `${file.name}: ${result.message}`;
-        continue;
-      }
-
-      succeeded += 1;
     }
 
     if (succeeded === 0) {
-      setStatus({
-        phase: "error",
-        message: lastError ?? "All uploads failed.",
-      });
+      setStatus({ phase: "error", messages: problems });
       return;
     }
 
-    setStatus({ phase: "done", count: succeeded });
+    setStatus({ phase: "done", count: succeeded, messages: problems });
     startTransition(() => router.refresh());
   }
 
@@ -192,21 +141,28 @@ export function PhotoUpload({
           disabled={isBusy}
           onClick={chooseFile}
         >
-          {isBusy ? `Uploading ${status.current}/${status.total}…` : label}
+          {isBusy
+            ? `${status.step === "converting" ? "Converting" : "Uploading"} ${status.current}/${status.total}…`
+            : label}
         </Button>
         <p className="text-sm text-foreground-subtle">
           JPG, PNG, WebP, GIF, HEIC · up to {MAX_MB}MB each · large photos are
           optimized for fast loading
         </p>
-        <FormStatus
-          tone={status.phase === "error" ? "error" : "success"}
-          className="text-xs"
-        >
-          {status.phase === "error"
-            ? status.message
-            : status.phase === "done"
-              ? `Added ${status.count} photo${status.count === 1 ? "" : "s"}.`
-              : null}
+        <FormStatus tone="info" className="break-words">
+          {status.phase === "uploading" && status.step === "converting"
+            ? `Converting ${status.name} to a JPEG. This can take a few seconds.`
+            : null}
+        </FormStatus>
+        <FormStatus tone="success">
+          {status.phase === "done"
+            ? `Added ${status.count} photo${status.count === 1 ? "" : "s"}.`
+            : null}
+        </FormStatus>
+        <FormStatus tone="error" className="flex flex-col gap-1 break-words">
+          {(status.phase === "error" || status.phase === "done") && status.messages.length > 0
+            ? status.messages.map((message, i) => <span key={i}>{message}</span>)
+            : null}
         </FormStatus>
       </div>
     </div>

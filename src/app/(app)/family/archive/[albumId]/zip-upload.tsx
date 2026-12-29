@@ -5,16 +5,8 @@ import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { createClient } from "@/lib/supabase/client";
-import {
-  PHOTOS_BUCKET,
-  MAX_PHOTO_BYTES,
-  generatePhotoPath,
-  mimeFromFileName,
-  thumbPathFor,
-} from "@/lib/photo-utils";
-import { prepareImageForUpload } from "@/lib/image-resize";
-import { recordUploadedPhoto } from "@/app/(app)/photos/actions";
+import { MAX_PHOTO_BYTES, mimeFromFileName } from "@/lib/photo-utils";
+import { startPhotoBatch, uploadPhoto, type PhotoStep } from "@/lib/photo-upload";
 import { PeoplePicker } from "@/components/authoring/people-picker";
 import { tagPhotosWithPeople } from "../actions";
 
@@ -39,7 +31,7 @@ type Failure = { name: string; reason: string };
 type Status =
   | { phase: "idle" }
   | { phase: "unzipping" }
-  | { phase: "uploading"; current: number; total: number; name: string }
+  | { phase: "uploading"; current: number; total: number; name: string; step: PhotoStep }
   | { phase: "done"; succeeded: string[]; failures: Failure[] }
   | { phase: "error"; message: string };
 
@@ -120,14 +112,16 @@ export function ZipUpload({ albumId }: { albumId: string }) {
       readExif = async () => null; // EXIF is a nicety, never a blocker.
     }
 
-    const supabase = createClient();
+    startPhotoBatch();
     const succeeded: string[] = [];
     const failures: Failure[] = [];
     const batchCirca = circaForAll.trim() || null;
 
     for (let i = 0; i < entries.length; i++) {
       const { name, blob } = entries[i]!;
-      setStatus({ phase: "uploading", current: i + 1, total: entries.length, name });
+      const onStep = (step: PhotoStep) =>
+        setStatus({ phase: "uploading", current: i + 1, total: entries.length, name, step });
+      onStep("uploading");
 
       try {
         if (blob.size > MAX_PHOTO_BYTES) {
@@ -144,40 +138,15 @@ export function ZipUpload({ albumId }: { albumId: string }) {
         const file = new File([blob], name, { type: mime });
         const takenOn = await readExif(file);
 
-        // Same downscale + thumb + direct-to-Storage path the single uploader uses.
-        const prepared = await prepareImageForUpload(file);
-        const storagePath = generatePhotoPath(prepared.outputName);
-
-        const { error: uploadError } = await supabase.storage
-          .from(PHOTOS_BUCKET)
-          .upload(storagePath, prepared.display, {
-            contentType: prepared.contentType,
-            upsert: false,
-          });
-        if (uploadError) {
-          failures.push({ name, reason: uploadError.message });
-          continue;
-        }
-
-        if (prepared.thumb) {
-          try {
-            await supabase.storage
-              .from(PHOTOS_BUCKET)
-              .upload(thumbPathFor(storagePath), prepared.thumb, {
-                contentType: "image/jpeg",
-                upsert: false,
-              });
-          } catch {
-            // Thumb is best-effort; the display object is already stored.
-          }
-        }
-
-        const result = await recordUploadedPhoto({
-          storagePath,
-          attachment: { kind: "album", albumId },
-          takenOn,
-          circa: takenOn ? null : batchCirca,
-        });
+        const result = await uploadPhoto(
+          file,
+          {
+            attachment: { kind: "album", albumId },
+            takenOn,
+            circa: takenOn ? null : batchCirca,
+          },
+          onStep,
+        );
         if (!result.ok) {
           failures.push({ name, reason: result.message });
           continue;
@@ -245,7 +214,7 @@ export function ZipUpload({ albumId }: { albumId: string }) {
           {status.phase === "unzipping"
             ? "Reading Zip…"
             : status.phase === "uploading"
-              ? `Uploading ${status.current}/${status.total}…`
+              ? `${status.step === "converting" ? "Converting" : "Uploading"} ${status.current}/${status.total}…`
               : "Choose a Zip File"}
         </Button>
         <p className="text-[0.6875rem] text-foreground-subtle">
@@ -254,7 +223,11 @@ export function ZipUpload({ albumId }: { albumId: string }) {
       </div>
 
       {status.phase === "uploading" && (
-        <p className="truncate text-xs text-foreground-subtle">{status.name}</p>
+        <p aria-live="polite" className="text-sm break-words text-foreground-muted">
+          {status.step === "converting"
+            ? `Converting ${status.name} to a JPEG. This can take a few seconds.`
+            : status.name}
+        </p>
       )}
 
       {status.phase === "error" && (
@@ -311,12 +284,12 @@ function ZipResult({
       </p>
 
       {failures.length > 0 && (
-        <details className="text-xs text-foreground-subtle">
+        <details className="text-sm text-foreground-muted">
           <summary className="cursor-pointer">Show skipped files</summary>
           <ul className="mt-2 space-y-0.5">
             {failures.map((f, i) => (
               <li key={i}>
-                <span className="text-foreground-muted">{f.name}</span>: {f.reason}
+                <span className="text-foreground">{f.name}</span>: {f.reason}
               </li>
             ))}
           </ul>
