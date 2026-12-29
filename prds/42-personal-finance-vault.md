@@ -1,7 +1,7 @@
 # 42 — Personal Finance Vault ("My Finances")
 
 **Phase**: 3 (Advisory) · **Depends on**: [44 — Strong Sign-In](44-strong-sign-in.md) (must ship first); [40](40-trust-document-vault.md) (reuses its storage, audit and grant patterns); slice 3 reuses [40](40-trust-document-vault.md) slice 5's import-proposal module. **Owner action before slice 1:** add `FINANCE_KEK` to Vercel **Production only**.
-**Status**: 🟡 **slice 1 built (PR #75); slices 2 and 3 not started.** Signed off by Dan (PR #63 merged 2026-11-28). The migration is **not yet applied to prod**. See Implementation.
+**Status**: 🟡 **slice 1 merged (PR #75); slice 2 built (PR #94), its migration not yet applied to prod; slice 3 not started.** Signed off by Dan (PR #63 merged 2026-11-28). See Implementation.
 
 **Build order (from the review):** [40](40-trust-document-vault.md) is **already built**: all three slices are live, and only human-paced steps remain (the handwriting eval corpus, Dad's first Dropbox drag). [08](08-financial-dashboard.md) is still **blocked on its scoping conversation** with Dad (what trust data belongs in-app). This PRD doesn't depend on 08, so the recommended order is **42 → 08**. Run 08's scoping conversation alongside 42, because Dad's balance sheet and the trust dashboard may want to link.
 **Parallel-safe with**: most PRDs. It adds new tables, a new bucket and a new `/advisory/my-finances` route, and touches nothing existing except nav. It does **not** change PRD 40's trust tables.
@@ -126,7 +126,7 @@ Q&A happens in each owner's own agent (43), so **what the agent can read is deci
 - `personal_finance_documents`: id, `owner_id` (FK → profiles, ON DELETE CASCADE), `section` (enum: estate_plan, income, expenses, balance_sheet, other), `name_ciphertext`, `wrapped_dek`, `kek_version`, `storage_path` (UUID path in the private **`personal`** bucket), mime_type, size_bytes, `replaces_id`, timestamps.
 - `personal_finance_shares`: owner_id, `grantee_id`, `section` (nullable, where null means everything), created_at. Unique on (owner, grantee, section).
 - `personal_finance_events`: append-only (insert + owner-select policies only).
-- *(slice 2)* `personal_finance_items`: owner_id, `statement` (balance_sheet / income_expenses), kind, category, name, amount (numeric), `as_of` / `period_start`/`period_end`, notes, timestamps. Edits through `recordRevision()`.
+- *(slice 2, as built)* `personal_finance_items`: id, owner_id, `section`, `version`, `payload_ciphertext` (name, kind, category, amounts, dates and note together), `wrapped_dek`, `kek_version`, timestamps. Earlier versions, also encrypted, are in `personal_finance_item_versions` (owner-only). `recordRevision()` isn't used, because the family can read `revisions`.
 - A `can_read_personal_finance(owner, section)` definer function used by table and storage policies. It's true for the owner, or for an active grantee with a matching share, **and only when `is_strong_session()`** (or, for an agent token, when the owner has opted that agent in; see 43). PRD-26 active-only restrictive policies go on every table and the bucket.
 
 ## Build slices
@@ -248,3 +248,71 @@ Bank or brokerage sync (Plaid/Yodlee), transaction-level budgeting, tax preparat
 
 - **Weekly digest** of reads by other people (Security hardening → Notifications). It isn't in slice 1's list and needs a scheduled job, so it has no slice yet.
 - The first-agent-read email belongs to 43 slice 4.
+
+## Implementation: slice 2 (2026-12-29, PR #94)
+
+### Key files
+
+| What | Where |
+|---|---|
+| Tables, RLS, save function, log | `supabase/migrations/20270102000001_personal_finance_statements.sql` |
+| Negative suite (one rolled-back transaction) | `supabase/tests/prd42-statements.sql` |
+| Exact money, statement rules and totals | `src/lib/personal-finance/money.ts`, `statements.ts` |
+| Reading, saving and unlocking lines | `src/lib/personal-finance/items.ts`, `keys.ts` (server) |
+| Pages, editors, history, chart | `src/app/(app)/advisory/my-finances/`: `balance-sheet/`, `income-expenses/`, `statement-page.tsx`, `statement-actions.ts`, `line-*.tsx`, `net-worth-*.tsx` |
+| The gate all three pages share | `src/app/(app)/advisory/my-finances/vault-gate.tsx` |
+| Rotation, extended to lines and their history | `scripts/rotate-finance-kek.ts`, [docs/finance-key-rotation.md](../docs/finance-key-rotation.md) |
+| Checks | `evals/finance-statements/run.ts`, `evals/finance-crypto/run.ts`, `evals/finance-crypto/rotation.ts` |
+
+### Encryption: what's hidden and what isn't
+
+A line's name, kind (owned or owed), category, amounts, as-of dates or period, and note are **one encrypted value**. Every saved version has its own data key, wrapped by the master key and bound to the line, owner, section and version, so it opens nowhere else. The text is padded to 512-byte steps, so its length says little.
+
+**Still readable to someone with database access:** whose line it is, its section (income, expenses or balance sheet, which sharing needs), its version number, when each version was saved, the size step, the number of lines, the key version, and who shares with whom. The dates figures are *for* are hidden. This replaces the numeric `amount` first planned.
+
+### History
+
+- **Earlier versions go in `personal_finance_item_versions`, still encrypted.** Only the owner can read them, and nobody can edit them. `recordRevision()` isn't used, because the family can read `revisions`.
+- **The log holds who, what kind of change, which section and which line id.** The owner's page unlocks the line to show its name. No figures, names or notes go in the log, `revisions`, application logs, emails or errors.
+- **One way to save.** `save_personal_finance_item()` writes the line, its history and the log together. There's no insert or update grant, so the REST API can't skip any of it. A save names the version it started from, so a stale window is refused rather than overwriting.
+- **Removing a line destroys its history and keys.** The log keeps "Removed a line from Balance Sheet".
+
+### What net worth means
+
+- **On any day:** for each line, its latest value on or before that day; what's owned less what's owed. A value stands until a newer one replaces it. A line counts for nothing before its first date.
+- **The headline** uses each line's latest value. The page says so, and shows the oldest and newest dates used, because it isn't a figure for one day.
+- **Sold or paid off:** update the value to 0. Earlier dates stay right, and the line folds away. Removing a line takes it out of the past too.
+- **Future dates are refused.**
+- **Income and expenses** cover a year, a quarter or a month within one calendar year. The year's total adds every line in it, so the page asks for the whole year or its parts, not both.
+- **Money is whole cents in `bigint`,** stored as digits. Only the chart's point positions use ordinary numbers. An amount that could be read two ways (`1.250,00`) is refused. US dollars only.
+
+### Other decisions
+
+- **Recharts 3, used directly** (`react-is` pinned to React's version). PRD 08 should reuse it. It works under this page's CSP with no change to the policy and no browser violation reports. Every figure is also in a table under the chart.
+- **Opening someone else's statement is logged before anything is decrypted,** and it isn't shown if that fails. The overview offers a link, not figures, and links don't prefetch, so nothing is logged by accident.
+- **A person you share with sees past values and notes,** because the chart needs them, but not the edit history. The share dialog says so.
+- **The year is chosen in the browser,** so it isn't in addresses or request logs.
+- **A line that can't be unlocked is counted,** and the page says the totals are incomplete.
+- **500 lines per person,** so a statement always fits in one page of API results and a total is never cut short.
+- **No email for the owner's own edits.** The new-browser email already covers an unfamiliar device.
+
+### Rollout: migration first, then deploy
+
+Main's build ran against the migrated schema on a local Supabase: open, upload, share, revoke, remove and the activity list all worked, with no console errors. If the deploy is rolled back later, the old page still loads, but its activity list shows statement entries without a title.
+
+### Verified before merge (local, made-up figures)
+
+- Negative suite: 86 checks, 0 failed, covering everyone in the verification recipe (owner, administrator, trust manager, ungranted, granted member and guest, revoked, deactivated owner, email-only session, agent token).
+- Slice 1's suite: 94 checks, 0 failed, before and after the migration. The other database suites give the same results with and without it. `prd43-s2c.sql` lists every write path by name, so the new function and tables were added there (204 checks, 0 failed).
+- Statement checks 62, crypto checks 49, and the rotation test (including history rows and a re-run) all pass.
+- Browser walk, with real sign-in and RLS, desktop and phone: 43 checks, 0 failed. It includes a forged share, a line copied into another vault, a stale window, revocation, and a database read that finds no name, figure, date or note.
+
+### Not verified yet (Dan)
+
+1. Apply `20270102000001_personal_finance_statements.sql` to prod **before** PR #94 deploys, then run `supabase/tests/prd42-statements.sql` there (it rolls back).
+2. After the deploy, walk it on `www` with made-up figures, iPhone Safari included, then remove them.
+
+### Follow-ups
+
+- "Copy last year's lines" for income and expenses.
+- Slice 3's proposed rows should save through `saveItem()`, so they get the same history and log.

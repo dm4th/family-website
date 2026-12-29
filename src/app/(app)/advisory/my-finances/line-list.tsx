@@ -22,8 +22,8 @@ export function LineRow({
   children?: React.ReactNode;
 }) {
   return (
-    <li className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 py-4 sm:grid-cols-[1fr_auto_auto] sm:items-center">
-      <div className="flex min-w-0 flex-col gap-0.5">
+    <li className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 py-4 sm:flex sm:items-center">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="break-words text-base text-foreground">{name}</span>
         <span className="text-sm text-foreground-subtle">{meta}</span>
         {note && (
@@ -34,7 +34,7 @@ export function LineRow({
       </div>
       <span className="text-right text-base text-foreground tabular-nums">{amount}</span>
       {children && (
-        <div className="col-span-2 -ml-3 flex items-center sm:col-span-1 sm:ml-2 sm:w-44 sm:justify-end">
+        <div className="col-span-2 -ml-3 flex items-center sm:ml-2 sm:shrink-0 sm:w-44 sm:justify-end">
           {children}
         </div>
       )}
