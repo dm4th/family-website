@@ -396,7 +396,7 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 - **JPEG, PNG, WebP and GIF are stored exactly as `main` stores them**: the same bytes from both builds.
 - **Nothing else changed**: what each person's browser can do, 1,802 lines of attempts, is identical before and after the migration, and slice 43 s2c's suite passes (198).
 - **Earlier runs**: parity (241), bookings (223), edits (200), admin (244), videos (94), writes (85), open forms (14), end-to-end (22), and slice 1's storage (187) and media (152). The other suites in `supabase/tests` give the same results with and without the migration.
-- **Claude Security scan** of the branch's changes: not run yet.
+- **Claude Security scan** of the branch's changes, medium effort, at `66c00a3`: no findings. Only the PRD's text changed after it.
 
 **Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 244, 94, 85, 187 and 152). If the new app arrives first, only adding a HEIC fails, with a message to try again.
 
