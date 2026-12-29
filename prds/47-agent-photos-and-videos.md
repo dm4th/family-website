@@ -67,7 +67,7 @@ Read these first:
 1. **Request.** `request_photo_upload` takes the property and, for each photo, a file name, type, size and optional caption. The preview lists them. The confirm writes one reservation per photo and returns `{upload_id, upload_url, expires_at}` for each.
 2. **Upload.** The agent PUTs each file to its link. It lands in a private staging bucket, `photo-staging`.
 3. **Preview.** `attach_photos` takes the upload ids. The server reads each file and checks its real type from its bytes, its size and its dimensions. The preview shows:
-   - **a small copy of each picture**, so the person approves the photo and not a file name;
+   - **a small copy of each picture, and a link to see it** for apps that don't show pictures, so the person approves the photo and not a file name;
    - its caption, the property, and that guests who can see the property will see it;
    - **whether it will become the property's cover.** A property with no chosen cover shows its newest photo.
 4. **Confirm.** The server makes a 2048px display JPEG and a 400px thumbnail, at the sizes and quality in `photo-utils.ts`, with all metadata removed, location included. It saves both to `photos`, then calls the database function. That checks the confirmation and adds the photo, its history entry and the log row in one transaction. Last, the staged file is deleted.
@@ -263,7 +263,7 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 
 **What shipped**
 - **`request_photo_upload` and `attach_photos`**, for members and admins: [tools/media.ts](../src/lib/mcp/tools/media.ts). Both are two-step, through `agent_change()` and `runChange()`.
-- **Migration** [20261230000001_agent_photos.sql](../supabase/migrations/20261230000001_agent_photos.sql), **not yet on prod**: the reservations table, the `photo-staging` bucket, the storage exception, and the rules `reserve_photos()` and `attach_photos()`.
+- **Migration** [20261230000001_agent_photos.sql](../supabase/migrations/20261230000001_agent_photos.sql), on prod since 2026-12-29: the reservations table, the `photo-staging` bucket, the storage exception, and the rules `reserve_photos()` and `attach_photos()`.
 - **The converter**: [reencode.ts](../src/lib/media/reencode.ts) (type from the file's own bytes, size limits, the JPEGs) and [heic.ts](../src/lib/media/heic.ts) (reading HEIC). Slice 3 reuses both.
 - A tool's answer can carry pictures ([registry.ts](../src/lib/mcp/registry.ts)).
 
@@ -285,8 +285,8 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 **Pre-flight**
 1. **Storage exception: passes** on a real Storage server run locally from its public source (`4b969ca`). A link works once, for its own path. Its lifetime is a server setting: Supabase documents two hours. The hosted version hasn't been checked.
 2. **HEIC: passes on Vercel**, on a temporary test page (its own branch, never merged). A made-up 48-megapixel HEIC converted in 1.8 s with a peak of 769 MB, and one over 50 megapixels was refused. A real 12-megapixel iPhone photo converted in 0.4 s, right way up, but the phone had sent it as JPEG. Locally it also passes on public samples from iPhones and other cameras: tiled, HDR, Display P3, sideways, 48 megapixels (up to 4.6 s). **Not tried: an original HEIC from a family iPhone, a Live Photo included.**
-3. **An agent sending a file to a link: passes from a Muse agent.** A photo sent with PUT to a public echo service arrived whole, as `image/jpeg`. Not tried yet with one of the site's own upload links.
-4. **Agent apps showing a returned picture: still to do**, with Dan. If they don't, the preview can save its small copy at the reserved thumbnail path and return a short-lived link to it, which the storage rule already allows.
+3. **An agent sending a file to a link: passes on the live site**, from Muse and from Duet.
+4. **Agent apps showing a returned picture: not reliably.** Tried on the live site: Muse showed only the caption, and Duet showed the picture only when asked. So the preview now gives a link too: see "A link to each picture" below. Confirming `attach_photos` hasn't been tried on the live site yet.
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint` and `next build` pass.
@@ -298,6 +298,14 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 - Earlier runs: parity (241), bookings (223), edits (200), admin (203), writes (81), open forms (14), end-to-end. The other suites in `supabase/tests` print the same results with and without the migration.
 
 **Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 203 and 81). The new app needs the migration first, or both tools answer that it didn't work.
+
+**A link to each picture** (follow-up, built 2026-12-29)
+- The `attach_photos` preview returns a `picture_link` beside each photo's caption, as well as the pictures. The answer and the tool's description tell the agent to show each picture, or give its link, before asking the person to confirm.
+- **It opens the site's own 400px copy**, with no metadata, never the uploaded file. The preview saves that copy early, at the photo's reserved thumbnail path. The storage exception already allows it, so there's no migration.
+- A link works for 10 minutes, like the confirmation, and isn't logged or stored. Anyone who has it can see that photo until then, and the answer says so.
+- Confirming still deletes any copy that's there and makes new ones. The same file always gives the same copy, so previews and confirms at the same moment don't clash.
+- **A preview that's never confirmed leaves its small copy in `photos`** until that agent's next `request_photo_upload` after it expires, which already cleared it. No page shows it. Storage lets a member's own session read it, like any file in `photos`, but not a guest's.
+- Checked in the upload run on the real Storage server, now 152 checks.
 
 **Open follow-ups**
 - Only the agent that reserved a photo can clear its leftovers. If it's disconnected first, its files stay in `photo-staging`, private and at most 30 a day per person. Slice 3's staging rule for a person's own files could clear them.
@@ -331,12 +339,13 @@ Removing or reordering media through an agent, photos inside how-to sections, ph
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint` and `next build` pass.
 - **Database suite** (`supabase/tests/prd47-s2.sql`): 106 checks, all pass.
-- **Videos run** (`videos.mjs`): 93 checks, all pass. The form and the tool leave the same row and history for a member, a property admin and a site admin. It fails when the redirect rule, the size limit, the time limit or the lock behind the daily limit is taken out on purpose.
+- **Videos run** (`videos.mjs`): 94 checks, all pass. The form and the tool leave the same row and history for a member, a property admin and a site admin. It fails when the redirect rule, the size limit, the time limit or the lock behind the daily limit is taken out on purpose.
 - **Slice 43 s2c's suite** passes (198), with the new change on its lists. What each person's browser can do, 1,793 lines of attempts, is identical before and after the migration.
-- **Earlier runs**: parity (241), bookings (223), edits (200), admin (244), writes (85), open forms (14), end-to-end, and slice 1's storage (187) and media (112) against a real Storage server. The other suites in `supabase/tests` give the same results with and without the migration.
+- **Earlier runs**: parity (241), bookings (223), edits (200), admin (244), writes (85), open forms (14), end-to-end, and slice 1's storage (187) and media (152) against a real Storage server. The other suites in `supabase/tests` give the same results with and without the migration.
+- **Claude Security scan** of the branch's changes (medium effort): no findings.
 - The Paste a Link form was walked in a browser at phone size: a duplicate refused, a new one added.
 
-**Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 244, 81, 187 and 112). The new app needs the migration first, or Paste a Link can't save and the tool answers that it didn't work.
+**Rollout:** apply the migration, **then** deploy. `main`'s build was run on the new schema and its runs passed (241, 223, 200, 244, 81, 187 and 152). The new app needs the migration first, or Paste a Link can't save and the tool answers that it didn't work.
 
 **Open follow-ups**
 - After the deploy: one unlisted clip end to end, uploaded by an agent or a person, added by link, playing on the property page.

@@ -195,7 +195,7 @@ SUITES="storage media" evals/agent-connector/parity.sh
 - `storage.mjs` (187 checks): every way Storage has to add, replace, move, copy,
   read or delete a file, tried with an agent's token at each stage of a
   reservation.
-- `media.mjs` (112 checks): `request_photo_upload`, a real upload, `attach_photos`,
+- `media.mjs` (152 checks): `request_photo_upload`, a real upload, `attach_photos`,
   and what's left in the database and in storage, for each format.
 
 The pictures are made up. The two HEIC files in `photos/` are flat colored
@@ -206,7 +206,7 @@ squares, with a made-up location to check that it's removed. Never add a real on
 ## 9. How-to videos by link (PRD 47 slice 2)
 
 `videos.mjs` runs after admin in `parity.sh`, on the same stack, and expects
-`ALL PASSED` (93 checks). `SUITES="videos"` runs it alone. It compares the page's
+`ALL PASSED` (94 checks). `SUITES="videos"` runs it alone. It compares the page's
 Paste a Link form with `add_property_video`, and tries what YouTube might answer:
 refusals, no answer, an answer that stops halfway, a redirect, one that's too
 big. The stand-in chooses by the start of the made-up video id

@@ -9,8 +9,8 @@
 // attach_photos()), and so are the storage paths. Files are moved here with the
 // agent's own token, which reaches only the exact paths of its own reservation.
 //
-// An upload link is a way in for whoever holds it, so one is never logged or
-// stored: a lost one is replaced by repeating the call.
+// A link is a way in for whoever holds it, so one is never logged or stored: a
+// lost one is replaced by repeating the call.
 //
 // Videos: add_property_video, at the end. The agent uploads the clip to YouTube
 // with a connection of its own and gives the site the link. The site never holds
@@ -57,6 +57,8 @@ const STAGING_BUCKET = "photo-staging";
 const MAX_PHOTOS = 5;
 /** Big enough to recognize a photo, small enough to send five. */
 const PREVIEW: Rendering = { maxEdge: 512, quality: 0.7 };
+/** How long a link to a preview's picture works: as long as its confirmation. */
+const PICTURE_LINK_SECONDS = 10 * 60;
 /** Whose words a file name, a caption or a video's title are. */
 const SENDER = "this member or their agent";
 const UPLOADER = "whoever uploaded it to YouTube";
@@ -285,28 +287,79 @@ async function readUploads(
   return made;
 }
 
-/** Save the site's two copies of each photo. False if any couldn't be. */
-async function saveCopies(ctx: AgentContext, uploads: Upload[], made: Rendered[][]): Promise<boolean> {
+/**
+ * Save one of the site's own copies. Never written over, so when something is
+ * there already the answer is whether it's this same picture.
+ */
+async function saveCopy(
+  ctx: AgentContext,
+  path: string,
+  copy: Buffer,
+  cacheControl?: string,
+): Promise<"saved" | "another_there" | "failed"> {
   const photos = ctx.supabase.storage.from(PHOTOS_BUCKET);
-  // From an attempt that didn't finish. Nothing here is ever written over.
+  const { error } = await photos.upload(path, copy, {
+    contentType: "image/jpeg",
+    upsert: false,
+    ...(cacheControl ? { cacheControl } : {}),
+  });
+  if (!error) return "saved";
+  const { data: there } = await photos.download(path);
+  if (there) return copy.equals(Buffer.from(await there.arrayBuffer())) ? "saved" : "another_there";
+  console.error("[mcp] photo copy not saved", error.message);
+  return "failed";
+}
+
+/** Save the site's two copies of each photo. One that can't be isn't there after. */
+async function saveCopies(ctx: AgentContext, uploads: Upload[], made: Rendered[][]): Promise<void> {
+  // From a preview, or an attempt that didn't finish.
   await removeFiles(ctx, PHOTOS_BUCKET, copiesOf(uploads));
-  const saved = await Promise.all(
+  const wrong = await Promise.all(
     uploads.flatMap((u, i) =>
-      [u.display_path, u.thumb_path].map((path, j) =>
-        photos.upload(path, made[i][j].data, { contentType: "image/jpeg", upsert: false }),
+      [u.display_path, u.thumb_path].map(async (path, j) =>
+        (await saveCopy(ctx, path, made[i][j].data)) === "another_there" ? [path] : [],
       ),
     ),
   );
-  const failed = saved.find((s) => s.error);
-  if (failed) console.error("[mcp] photo copies not saved", failed.error?.message);
-  return !failed;
+  await removeFiles(ctx, PHOTOS_BUCKET, wrong.flat());
+}
+
+/**
+ * A short-lived link to see each photo, for apps that don't show the pictures in
+ * an answer. It's to the site's own small copy, saved early at the thumbnail's
+ * reserved path, never to the uploaded file, which can hold a location. Null for
+ * one that couldn't be made. Never throws.
+ */
+async function pictureLinks(ctx: AgentContext, uploads: Upload[], thumbs: Rendered[]): Promise<(string | null)[]> {
+  try {
+    const saved = await Promise.all(
+      uploads.map(async (u, i) => {
+        const save = () => saveCopy(ctx, u.thumb_path, thumbs[i].data, "0");
+        let state = await save();
+        if (state === "another_there") {
+          // An earlier file's, sent to the same place.
+          await removeFiles(ctx, PHOTOS_BUCKET, [u.thumb_path]);
+          state = await save();
+        }
+        return state === "saved";
+      }),
+    );
+    const { data, error } = await ctx.supabase.storage
+      .from(PHOTOS_BUCKET)
+      .createSignedUrls(uploads.map((u) => u.thumb_path), PICTURE_LINK_SECONDS);
+    if (error) throw error;
+    return uploads.map((_, i) => (saved[i] && !data[i].error && data[i].signedUrl) || null);
+  } catch (err) {
+    console.error("[mcp] no picture links", err instanceof Error ? err.message : "");
+    return uploads.map(() => null);
+  }
 }
 
 export const attachPhotos = defineTool({
   name: "attach_photos",
   title: "Add Uploaded Photos to a Property",
   description:
-    `Add photos to their property's gallery, once their files have been sent to the links request_photo_upload gave. The preview returns a small copy of each picture: show the person the pictures themselves, not only the file names, so they can see these are the right ones. The site's copies carry no location or camera details. Removing a photo is done on the site. ${TWO_STEP}`,
+    `Add photos to their property's gallery, once their files have been sent to the links request_photo_upload gave. The preview comes with each picture and a picture_link to it. Before asking the person to confirm, always show them every picture, or give them its picture_link if this app can't show it. Do this without being asked: a caption or file name doesn't tell them it's the right photo. The site's copies carry no location or camera details. Removing a photo is done on the site. ${TWO_STEP}`,
   roles: MEMBERS,
   input: z.object({
     upload_ids: z
@@ -326,7 +379,7 @@ export const attachPhotos = defineTool({
       uploads.length === args.upload_ids.length &&
       uploads.every((u) => u.status === "reserved" && !expired(u));
     const made = live
-      ? await readUploads(ctx, uploads, confirming ? [DISPLAY, THUMB] : [PREVIEW])
+      ? await readUploads(ctx, uploads, confirming ? [DISPLAY, THUMB] : [PREVIEW, THUMB])
       : null;
 
     let kept = false;
@@ -343,13 +396,14 @@ export const attachPhotos = defineTool({
           return {
             will_happen: `${a.photos.length === 1 ? "This photo is" : "These photos are"} added to the property's gallery.`,
             ...onProperty(ctx, a.property),
+            before_you_ask:
+              "Show the person every picture before asking them to confirm, without waiting to be asked. The pictures come with this answer, in the same order as photos. If this app can't show them, give the person each photo's picture_link beside its caption.",
             photos: a.photos.map((p, i) => ({
               upload_id: p.upload_id,
               picture: i + 1,
               file_name: quoted(SENDER, a.words.photos[i].file_name),
               caption: quoted(SENDER, a.words.photos[i].caption),
             })),
-            pictures: "The pictures that come with this answer are the photos themselves, in the same order. Show them to the person.",
             who_will_see: "Everyone in the family, and any guest who has access to this property.",
             becomes_the_cover: a.becomes_cover,
             ...(a.becomes_cover
@@ -372,9 +426,26 @@ export const attachPhotos = defineTool({
           };
         },
       );
-      return !confirming && !answer.isError && made
-        ? new LoggedAnswer(answer.data, false, made.map(([small]) => small.data))
-        : answer;
+      if (confirming || answer.isError || !made) return answer;
+      const expires = new Date(Date.now() + PICTURE_LINK_SECONDS * 1000).toISOString();
+      const links = await pictureLinks(ctx, uploads, made.map(([, thumb]) => thumb));
+      return new LoggedAnswer(
+        {
+          ...answer.data,
+          photos: (answer.data.photos as ToolData[]).map((p, i) => ({ ...p, picture_link: links[i] })),
+          ...(links.some(Boolean)
+            ? {
+                about_the_links: "Anyone who has a picture_link can see that photo until it expires. Give the links only to this person.",
+                picture_links_expire_at: expires,
+              }
+            : {}),
+          ...(links.includes(null)
+            ? { about_missing_links: "The site couldn't make every link. For a new preview with links, make this call again." }
+            : {}),
+        },
+        false,
+        made.map(([small]) => small.data),
+      );
     } finally {
       // Not added, or no telling. If they were, Storage refuses this.
       if (made && confirming && !kept) await removeFiles(ctx, PHOTOS_BUCKET, copiesOf(uploads));
