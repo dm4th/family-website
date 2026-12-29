@@ -59,3 +59,40 @@ export function signInSecurityResetAdminNotice(ctx: {
     text: renderEmailText(content),
   };
 }
+
+/**
+ * To every active admin, the inviter included: someone's agent just invited a
+ * new family member (PRD 43). Has no link that signs anyone in, and never the
+ * invitation's token.
+ */
+export function agentInviteAdminNotice(ctx: {
+  invitedEmail: string;
+  /** Display name of the member whose agent it was. */
+  inviterName: string;
+  /** What the agent calls itself. Any app picks its own, so it's shown as that. */
+  agentName: string;
+  /** Absolute URL of the Admin page. */
+  adminUrl: string;
+}): RenderedEmail {
+  const content = {
+    preview: `${ctx.inviterName}'s agent invited ${ctx.invitedEmail}`,
+    heading: "An agent invited a new family member",
+    paragraphs: [
+      `An agent acting for ${ctx.inviterName} invited someone to the family site as a member. Every administrator is told each time this happens.`,
+      `If you were not expecting this, speak to ${ctx.inviterName} and revoke the invitation on the Admin page. If the person has already joined, you can deactivate their account there instead.`,
+    ],
+    details: [
+      { label: "Invited", value: ctx.invitedEmail },
+      { label: "Whose agent", value: ctx.inviterName },
+      { label: "Agent", value: `"${ctx.agentName}" (the name it gives itself)` },
+    ],
+    cta: { label: "Open Admin", url: ctx.adminUrl },
+    mode: "advisory" as const,
+    footer: "You're receiving this because you're an administrator of the Mathieson family site.",
+  };
+  return {
+    subject: "An agent invited a new family member",
+    html: renderEmailHtml(content),
+    text: renderEmailText(content),
+  };
+}

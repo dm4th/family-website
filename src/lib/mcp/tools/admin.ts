@@ -20,7 +20,7 @@ import {
 import { refreshBookingPages } from "@/lib/booking-changes";
 import type { BookingStatus, InviteRelation } from "@/lib/db/schema";
 import { displayName } from "@/lib/display-name";
-import { sendInvitationEmail } from "@/lib/invitations";
+import { notifyAdminsOfAgentInvite, sendInvitationEmail } from "@/lib/invitations";
 import { refreshPropertyPages } from "@/lib/property-changes";
 import { roleLabel } from "@/lib/role-labels";
 import { defineTool, type AgentContext, type ToolData } from "../registry";
@@ -160,37 +160,53 @@ type Invited = {
 const NOT_SENT =
   "The invitation is there, but its email didn't go out. On page_url, Email Sign-In Link sends them one, or the person can tell them to sign in with that address.";
 
+type Sent = "sent" | "not_sent" | "already_handled";
+
 /**
- * The site's invitation email, unless an earlier call already took it on. Never
- * throws: the invitation stands whatever happens to its email.
+ * The site's invitation email and, for a new member, the notice to
+ * administrators, unless an earlier call already took them on. Neither waits on
+ * the other. Never throws: the invitation stands whatever happens to its emails.
  */
-async function invitationEmailFor(
+async function invitationEmails(
   ctx: AgentContext,
   invited: Omit<Invited, "words">,
   token: string,
-): Promise<"sent" | "not_sent" | "already_handled"> {
+): Promise<{ invitation: Sent; notice: Sent }> {
   try {
-    if (!(await claimEmails(ctx, token))) return "already_handled";
+    if (!(await claimEmails(ctx, token))) {
+      return { invitation: "already_handled", notice: "already_handled" };
+    }
     const { data, error } = await ctx.supabase
       .from("invitations")
       .select("email, status")
       .eq("id", invited.id as string)
       .single();
     if (error) throw error;
-    // Revoked or used since: there's nothing to invite them to.
-    if (data.status !== "pending") return "already_handled";
-    const sent = await sendInvitationEmail({
+    const about = {
       supabase: ctx.supabase,
       inviterId: ctx.identity.userId,
-      invitedEmail: data.email,
-      isGuest: invited.role === "guest",
-      grantPropertyId: invited.property?.id ?? null,
+      invitedEmail: data.email as string,
       origin: ctx.origin,
-    });
-    return sent ? "sent" : "not_sent";
+    };
+    const answer = (sent: boolean): Sent => (sent ? "sent" : "not_sent");
+    const [invitation, notice] = await Promise.all([
+      // Revoked or used since: there's nothing to invite them to.
+      data.status !== "pending"
+        ? ("already_handled" as const)
+        : sendInvitationEmail({
+            ...about,
+            isGuest: invited.role === "guest",
+            grantPropertyId: invited.property?.id ?? null,
+          }).then(answer),
+      // Someone who has joined since is still worth telling them about.
+      invited.role !== "member" || data.status === "revoked"
+        ? ("already_handled" as const)
+        : notifyAdminsOfAgentInvite({ ...about, invitationId: invited.id as string }).then(answer),
+    ]);
+    return { invitation, notice };
   } catch (err) {
-    console.error("[mcp] invitation email failed", err);
-    return "not_sent";
+    console.error("[mcp] invitation emails failed", err);
+    return { invitation: "not_sent", notice: "not_sent" };
   }
 }
 
@@ -243,19 +259,28 @@ function invite(
         i.gives === "access"
           ? "No email goes out, so the person should tell them."
           : "One invitation email, from the site, in this member's name.",
+      ...(i.role === "member"
+        ? {
+            administrators_are_told:
+              "The site's administrators get an email saying who was invited, and that this member's agent did it.",
+          }
+        : {}),
     }),
     async (i) => {
       revalidatePath("/admin");
       revalidatePath("/invite");
       if (i.property) revalidatePath(`/properties/${i.property.slug}`);
-      const email =
-        i.gives === "access" ? "none" : await invitationEmailFor(ctx, i, token as string);
+      const { invitation: email, notice } =
+        i.gives === "access"
+          ? { invitation: "none", notice: null }
+          : await invitationEmails(ctx, i, token as string);
       return {
         result: i.gives === "access" ? "access_given" : "invited",
         ...(i.gives === "access" ? { person_id: i.id } : { invitation_id: i.id }),
         role: i.role,
         ...where(i),
         emails: email,
+        ...(i.role === "member" ? { notice_to_administrators: notice } : {}),
         ...(email === "not_sent" ? { what_to_do: NOT_SENT } : {}),
       };
     },

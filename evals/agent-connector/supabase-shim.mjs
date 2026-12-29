@@ -10,6 +10,7 @@ const { jwks } = JSON.parse(fs.readFileSync(new URL("./keys.json", import.meta.u
 // Resend's API, as far as the site uses it: keeps what would have been sent.
 let outbox = [];
 let mailDown = false;
+let refuse = null; // an address the mail service turns away until the outbox is next read
 const claims = (req) => {
   try {
     return JSON.parse(Buffer.from((req.headers.authorization ?? "").split(".")[1], "base64url"));
@@ -54,6 +55,7 @@ http
       req.on("data", (c) => (body += c));
       req.on("end", () => {
         if (mailDown) return json(500, { name: "internal_server_error", message: "down", statusCode: 500 });
+        if (refuse && JSON.parse(body).to.includes(refuse)) return json(500, { name: "internal_server_error", message: "refused", statusCode: 500 });
         outbox.push(JSON.parse(body));
         json(200, { id: `mail-${outbox.length}` });
       });
@@ -79,6 +81,7 @@ http
     }
     if (url.pathname === "/__outbox") {
       mailDown = url.searchParams.get("down") === "1";
+      refuse = url.searchParams.get("refuse");
       const sent = outbox;
       outbox = [];
       return json(200, sent);

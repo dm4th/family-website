@@ -162,7 +162,7 @@ Expect `ALL PASSED` (81 checks).
 ## 7. Invitations, guest access and a property's status (slice 3)
 
 `admin.mjs` runs after edits in `parity.sh`, on the same stack, and expects
-`ALL PASSED` (203 checks). `SUITES="admin"` runs it alone. Supabase's sign-in
+`ALL PASSED` (244 checks). `SUITES="admin"` runs it alone. Supabase's sign-in
 email lands in the same local outbox. The database half (192 checks):
 
 ```bash

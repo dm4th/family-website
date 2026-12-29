@@ -48,19 +48,22 @@ export type FeedbackNotificationInput = {
   submitterEmail: string | null;
 };
 
-/** Site-admin email addresses, deduped and non-empty, minus the submitter. */
-async function loadAdminEmails(
+/**
+ * Site-admin email addresses, deduped and non-empty. `exclude` leaves one
+ * person out; `activeOnly` leaves out accounts that are turned off.
+ */
+export async function loadAdminEmails(
   supabase: Client,
-  excludeProfileId: string,
+  { exclude, activeOnly = false }: { exclude?: string; activeOnly?: boolean } = {},
 ): Promise<string[]> {
-  const { data } = await supabase
-    .from("profiles")
-    .select("id, email")
-    .eq("role", "admin");
+  let admins = supabase.from("profiles").select("id, email").eq("role", "admin");
+  if (activeOnly) admins = admins.is("deactivated_at", null);
+  const { data, error } = await admins;
+  if (error) console.error("[notify] could not read administrators", error.message);
 
   const byEmail = new Map<string, string>(); // lower-cased → original
   for (const row of data ?? []) {
-    if (row.id === excludeProfileId) continue;
+    if (row.id === exclude) continue;
     const email = (row.email as string | null)?.trim();
     if (email) byEmail.set(email.toLowerCase(), email);
   }
@@ -110,7 +113,7 @@ export async function notifyFeedbackSubmitted(
 ): Promise<boolean> {
   try {
     const [admins, submitterName] = await Promise.all([
-      loadAdminEmails(supabase, input.submittedBy),
+      loadAdminEmails(supabase, { exclude: input.submittedBy }),
       loadSubmitterName(supabase, input.submittedBy),
     ]);
     // Admins share one message; each extra recipient gets its own copy, so an

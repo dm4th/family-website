@@ -467,6 +467,11 @@ Personal access tokens, any service-role path, agents acting for someone other t
 - **An invited guest gets the site's invitation email from an agent.** The property page still sends its sign-in link.
 - Emails go out once, after the change, claimed with `agent_claim_emails()`. If one didn't send, the agent is told the invitation stands and how to send it from the site.
 - **An invitation's token is never in an answer**, in the history or in what's kept for a repeat.
+- **Administrators are told when an agent invites a member** (Dan, 2026-12-28; follow-up PR). Every active site administrator gets an email, the inviter included if they are one, one message each. It says who was invited, whose agent did it and what the agent calls itself, and how to undo it. Its only link is the Admin page.
+  - Only for a confirmed `invite_member`. Not for a preview, a refusal, a repeat, a guest, or an invitation made on the site.
+  - It goes out once, under the same claim as the invitation email (`agent_claim_emails()`), and neither email waits on the other. If it doesn't send, the invitation stands, it's logged, and the agent's answer says so (`notice_to_administrators`).
+  - The preview says administrators are told, without their addresses. The agent's name comes from the invitation's history entry (`via_agent`), so there's no migration.
+  - [`notifyAdminsOfAgentInvite()`](../src/lib/invitations.ts), [`agentInviteAdminNotice()`](../src/lib/email/security-email.ts).
 
 **A property's status**
 - The preview says what the new status means for bookings, counts current and upcoming stays and waiting requests, and lists the first 20. No booking changes and no one is emailed.
@@ -479,7 +484,7 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **Verification** (how to run each: [evals/agent-connector/README.md](../evals/agent-connector/README.md))
 - `tsc`, `eslint` and `next build` pass.
-- **Admin run** (`admin.mjs`): 203 checks, all pass. The same change through a tool and through the site's own action leaves the same rows, history and emails, for a member, a property admin and a site admin. Two previews confirmed at the same moment, by one person or two, make one change.
+- **Admin run** (`admin.mjs`): 203 checks, all pass (244 with the notice to administrators). The same change through a tool and through the site's own action leaves the same rows, history and emails, for a member, a property admin and a site admin. Two previews confirmed at the same moment, by one person or two, make one change.
 - **Database suite** (`supabase/tests/prd43-s3.sql`): 192 checks, all pass.
 - **One plain `parity.sh`** passes from start to finish: parity (241), bookings (223), edits (200), admin (203) and writes (81). Open forms (14) and end-to-end (22) pass.
 - **Slice 2c's suite** passes (187), with the new changes on its lists. What each person's browser can do, 1,744 attempts, is identical before and after the migration.
