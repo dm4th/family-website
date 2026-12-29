@@ -46,6 +46,8 @@ export class LoggedAnswer {
   constructor(
     readonly data: ToolData,
     readonly isError = false,
+    /** JPEGs to show with it. */
+    readonly pictures: readonly Buffer[] = [],
   ) {}
 }
 
@@ -72,9 +74,16 @@ export type AnyTool = {
   register: (server: McpServer, ctx: AgentContext) => void;
 };
 
-function result(data: ToolData, isError = false) {
+function result(data: ToolData, isError = false, pictures: readonly Buffer[] = []) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(data) }],
+    content: [
+      { type: "text" as const, text: JSON.stringify(data) },
+      ...pictures.map((p) => ({
+        type: "image" as const,
+        data: p.toString("base64"),
+        mimeType: "image/jpeg",
+      })),
+    ],
     structuredContent: data,
     ...(isError ? { isError: true } : {}),
   };
@@ -101,7 +110,7 @@ export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): AnyTool {
           try {
             const answer = await def.run(args as z.infer<S>, ctx);
             if (answer instanceof LoggedAnswer) {
-              return result(answer.data, answer.isError);
+              return result(answer.data, answer.isError, answer.pictures);
             }
             data = answer;
           } catch (err) {

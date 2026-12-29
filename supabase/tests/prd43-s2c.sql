@@ -32,13 +32,26 @@ create function pg_temp.t(p_label text, p_ok boolean) returns void language sql 
 
 -- ============================================================================
 -- What an agent's token may write, and why. Keep it short.
+--
+-- `still_tried`: Part 2 tries it all the same, and every attempt there has to be
+-- refused, because the exception is narrower than anything it tries.
 -- ============================================================================
-create temp table exceptions (kind text, name text, cmd text, reason text) on commit drop;
+create temp table exceptions (kind text, name text, cmd text, reason text, still_tried boolean default false) on commit drop;
 insert into exceptions values
   ('table', 'public.agent_tool_calls', 'insert', 'its own activity log: one row per call, for itself only'),
   ('function', 'agent_booking', null, 'the connector: booking changes, with a preview and a confirmation'),
   ('function', 'agent_claim_emails', null, 'the connector: marks a confirmed change''s emails as taken on, once'),
-  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders, feedback, invitations, guest access and a property''s status, with a preview and a confirmation');
+  ('function', 'agent_change', null, 'the connector: property edits, contacts, reminders, feedback, invitations, guest access, a property''s status and photos, with a preview and a confirmation');
+-- Files (PRD 47 s1). The site has no key of its own for storage, so a photo an
+-- agent adds is moved with the agent's token: a link for the uploaded file, then
+-- the site's two copies, then clearing up. Only at the exact paths of that
+-- agent's own reservation, through the one Storage operation each needs, never
+-- replacing a file, and the copies can't be deleted once the photo is added.
+-- agent_photo_object() (20261230000001) decides. supabase/tests/prd47-s1.sql and
+-- evals/agent-connector/storage.mjs try every way round it.
+insert into exceptions values
+  ('table', 'storage.objects', 'insert', 'the paths of a photo it has reserved, while the reservation lasts', true),
+  ('table', 'storage.objects', 'delete', 'the same paths, to clear up; the photo itself no longer once it''s added', true);
 
 -- Every other function a signed-in person may call that isn't read-only, with a
 -- call an agent's token has to be refused. `reads` marks the ones that change
@@ -151,6 +164,22 @@ select pg_temp.t(format('every table, view and bucket (%s ways in) is closed to 
       select 1 from writable w where verdict <> 'closed'
          and not exists (select 1 from exceptions e where e.kind = 'table' and e.name = w.name and e.cmd = w.cmd)))
   from writable;
+
+-- The storage exception is these two policies, word for word: anything wider, or
+-- a third, shows up here.
+select pg_temp.t(format('storage.objects, %s: agents get only their reserved photos'' paths', cmd),
+    (select count(*) = 1 and bool_and(pg_get_expr(case cmd when 'insert' then polwithcheck else polqual end, polrelid)
+         = format('((( SELECT agent_client_id() AS agent_client_id) IS NULL) OR agent_photo_object(bucket_id, name, %L::text))', use))
+       from pg_policy
+      where polrelid = 'storage.objects'::regclass and not polpermissive and polcmd = k.polcmd
+        and polroles = array['authenticated'::regrole::oid]
+        and pg_get_expr(coalesce(polwithcheck, polqual), polrelid) like '%agent_photo_object%'))
+  from (values ('insert', 'a'::"char", 'add'), ('delete', 'd', 'delete')) k (cmd, polcmd, use);
+select pg_temp.t('storage.objects: changing or replacing a file stays closed to agents, with no exception',
+    (select verdict = 'closed' from writable where name = 'storage.objects' and cmd = 'update'));
+select pg_temp.t('the staging bucket is open to no browser session: each of its policies needs the reservation',
+    count(*) = 3 and bool_and(coalesce(pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) like '%agent_photo_object(bucket_id, name%'))
+  from pg_policy where polrelid = 'storage.objects'::regclass and polname like 'photo-staging%';
 
 -- Functions. Postgres won't let one marked stable or immutable write, so the
 -- ones to account for are the volatile ones, and any other that calls one.
@@ -336,13 +365,13 @@ select pg_temp.t(format('%s''s agent, %s: %s refused (%s)', who, name, cmd, stri
   from tried t
  where kind = 'agent' and cmd <> 'call'
    and not (got = '42501' or (cmd in ('update', 'delete') and got = '0'))
-   and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd)
+   and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd and not e.still_tried)
  group by who, name, cmd order by who, name, cmd;
 select pg_temp.t(format('%s''s agent: all %s attempts on tables and files changed nothing', who, count(*)),
     count(*) > 200 and bool_and(got = '42501' or (cmd in ('update', 'delete') and got = '0')))
   from tried t
  where kind = 'agent' and cmd <> 'call'
-   and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd)
+   and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd and not e.still_tried)
  group by who order by who;
 select pg_temp.t(format('%s''s agent: %s(%s) %s', who, t.name, t.variant, case when c.reads then 'only reads' else 'is refused' end),
     case when c.reads then t.got = 'unchanged' else t.got in ('42501', 'unchanged') end)
@@ -356,7 +385,7 @@ select pg_temp.t(format('%s: someone''s browser can %s', name, cmd), bool_or(
    and exists (select 1 from pg_policy p join writable w on w.oid = p.polrelid
                 where w.name = t.name and p.polpermissive
                   and p.polcmd in (case t.cmd when 'insert' then 'a'::"char" when 'update' then 'w' else 'd' end, '*'))
-   and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd)
+   and not exists (select 1 from exceptions e where e.name = t.name and e.cmd = t.cmd and not e.still_tried)
  group by name, cmd order by name, cmd;
 select pg_temp.t(format('%s(%s): someone''s browser gets through', name, variant), bool_or(got not in ('42501')))
   from tried where kind = 'browser' and cmd = 'call' group by name, variant order by name, variant;

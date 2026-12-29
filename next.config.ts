@@ -102,6 +102,12 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Loaded by path, in a worker (src/lib/media/heic.ts), so neither the bundler
+  // nor the file tracer sees it: ship it whole with the route that reads photos.
+  serverExternalPackages: ["libheif-js"],
+  outputFileTracingIncludes: {
+    "/api/mcp": ["./node_modules/libheif-js/**/*"],
+  },
   async headers() {
     return [
       {

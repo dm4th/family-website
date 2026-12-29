@@ -1,6 +1,6 @@
 # Agent connector checks (PRD 43)
 
-Seven suites, all run locally. None touches prod, and none can send real email:
+Eight suites, all run locally. None touches prod, and none can send real email:
 the site is given a dummy Resend key and a local address, where the emails are
 caught and compared.
 
@@ -57,7 +57,7 @@ node evals/agent-connector/run.mjs
 
 It checks the 401s (no token, browser token, token without the connector
 audience, wrong issuer, expired, bad signature, anonymous, anon role,
-disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-three member tools,
+disconnected session, garbage), the 503 when the role lookup fails, that a valid member's token sees exactly the twenty-five member tools,
 that `whoami` answers with structured data, that exactly one audit row is
 written with hashed arguments, both metadata documents, and the consent
 page's sign-in round trip. Expect `ALL PASSED` (22 checks).
@@ -141,7 +141,7 @@ supabase/tests/scratch-db.sh s2c
 psql -d s2c -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s2c.sql
 ```
 
-Expect 0 failed (187 checks). **Run it with every migration that adds a table,
+Expect 0 failed (193 checks). **Run it with every migration that adds a table,
 a view, a bucket or a function.** It exits non-zero, and names the gap, when an
 agent's token could change something outside its short list of exceptions. The
 top of the file says what to add.
@@ -169,3 +169,35 @@ email lands in the same local outbox. The database half (192 checks):
 supabase/tests/scratch-db.sh s3
 psql -d s3 -v ON_ERROR_STOP=1 -f supabase/tests/prd43-s3.sql
 ```
+
+## 8. Photos (PRD 47 slice 1)
+
+The database half (104 checks) needs only Postgres:
+
+```bash
+supabase/tests/scratch-db.sh s47
+psql -d s47 -v ON_ERROR_STOP=1 -f supabase/tests/prd47-s1.sql
+```
+
+The other two need a real Supabase Storage server, because the rule leans on how
+it asks the database for permission. Get a checkout of
+[supabase/storage](https://github.com/supabase/storage), and the Node version its
+`package.json` asks for (26 when this was written):
+
+```bash
+git clone https://github.com/supabase/storage && (cd storage && npm ci)
+PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
+REAL_STORAGE=/path/to/storage STORAGE_NODE=/path/to/that/node \
+SUITES="storage media" evals/agent-connector/parity.sh
+```
+
+- `storage.mjs` (187 checks): every way Storage has to add, replace, move, copy,
+  read or delete a file, tried with an agent's token at each stage of a
+  reservation.
+- `media.mjs` (112 checks): `request_photo_upload`, a real upload, `attach_photos`,
+  and what's left in the database and in storage, for each format.
+
+The pictures are made up. The two HEIC files in `photos/` are flat colored
+squares, with a made-up location to check that it's removed. Never add a real one.
+
+`LOGS=<folder>` keeps each run's server logs apart.

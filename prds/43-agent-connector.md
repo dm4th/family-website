@@ -408,6 +408,10 @@ Personal access tokens, any service-role path, agents acting for someone other t
 
 **The rule:** an agent's token (one carrying `client_id`) reads what its person can, and changes things on the site only through the connector's own functions. Browser sessions are unaffected.
 
+**One exception, for files, since [PRD 47](47-agent-photos-and-videos.md) slice 1.** An agent's token adds and deletes files only at the exact paths of a photo it has reserved, and never replaces one. The site has no key of its own for storage, so the tool moves the photo with the agent's token. What enforces what:
+- **Storage and the database** enforce who, which paths, the size and the type. The photo's row, history and log are written only by `agent_change()`.
+- **The site's server** converts and resizes the photo and removes its metadata, as the browser does for a photo added on the site.
+
 **What shipped**
 - **Migration** [20261227000003_agent_writes_through_connector.sql](../supabase/migrations/20261227000003_agent_writes_through_connector.sql), on prod since 2026-12-27.
   - Restrictive insert, update and delete policies on the 23 tables that take a person's changes and didn't have the rule yet, following slice 2a's pattern.
