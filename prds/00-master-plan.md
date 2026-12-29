@@ -75,7 +75,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 2 | **42 s1**: encrypted personal finance vault | 44 merged **and 44's prod walk recorded**; `FINANCE_KEK` in Vercel Production | ✅ (PR #75) |
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ✅ (PR #81) |
 | 2 | **43 s1c**: which stay a guest is on (invite picker + "Your stay") | 43 s1b | ✅ (PR #82) |
-| 2 | **41 s2**: transcripts + approved summaries | 41 s1 | ⬜ |
+| 2 | **41 s2**: transcripts, approved summaries and steps, and the connector's side of them (Claude Security scan) | 41 s1 | 🔨 |
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
 | 3 | **42 s2**: statements | 42 s1 | ⬜ |
 | 3 | **43 s2a**: booking tools: request, cancel, approve, decline (Claude Security scan) | 43 s1b | ✅ (PR #83) |
@@ -84,7 +84,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 4 | **42 s3**: finance intelligent import (reuses 40 s5's module) | 42 s2, 40 s5 | ⬜ |
 | 4 | **43 s3**: site-admin tools (Claude Security scan) | 43 s2a, 43 s2b | ✅ (PR #86) |
 | 4 | **47 s1**: photos through an agent, HEIC included (Claude Security scan) | 43 s3 | ✅ (PR #88) |
-| 4 | **47 s2**: videos through an agent, by YouTube link (Claude Security scan) | 47 s1 | 🔨 (PR #90) |
+| 4 | **47 s2**: videos through an agent, by YouTube link (Claude Security scan) | 47 s1 | ✅ (PR #90) |
 | 4 | **47 s3**: the site's own uploads convert HEIC | 47 s1 | ⬜ |
 | 5 | **43 s4**: finance tools + finance opt-in | 42 s1–s3 | ⬜ |
 | 5 | **43 s5**: trust tools + trust opt-in (replaces 07) | 40 s4–s5 | ⬜ |
