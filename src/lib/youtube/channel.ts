@@ -1,12 +1,20 @@
 import "server-only";
 
+import type { CaptionTrack } from "@/lib/videos/captions";
+
 /**
  * The family YouTube channel client (PRD 41). SERVER ONLY.
  *
  * This file holds the site's one standing third-party credential: a refresh
- * token for the family Brand channel, scoped to `youtube.upload` +
- * `youtube.readonly` in slice 1 (upload and check processing; it cannot edit or
- * delete videos). Rules, from PRD 41's security table:
+ * token for the family Brand channel. Its scopes are `youtube.upload`,
+ * `youtube.readonly` and `youtube.force-ssl`. The last is what Google asks for to
+ * read captions, and it also allows editing and deleting the channel's videos, so:
+ *
+ *   * This file makes every call that uses the token, and none of them edits or
+ *     deletes anything. Captions are only listed and downloaded.
+ *     evals/agent-connector/captions.mjs checks the calls.
+ *
+ * Other rules, from PRD 41's security table:
  *
  *   * The token lives in Vercel's PRODUCTION env only. Preview builds run
  *     branch code, so they never get it; without it the upload door doesn't
@@ -25,9 +33,12 @@ import "server-only";
  *   YOUTUBE_REFRESH_TOKEN  produced once by /admin/youtube, pasted into Vercel
  */
 
+const CAPTIONS_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
+
 export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
+  CAPTIONS_SCOPE,
 ];
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -76,7 +87,7 @@ export class YouTubeError extends Error {
 
 // Cached per server instance. An access token is good for an hour; refreshing
 // on every request would be wasteful but harmless.
-let cached: { token: string; expiresAt: number } | null = null;
+let cached: { token: string; expiresAt: number; scopes: string[] } | null = null;
 
 async function accessToken(): Promise<string> {
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token;
@@ -102,6 +113,7 @@ async function accessToken(): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as {
     access_token?: string;
     expires_in?: number;
+    scope?: string;
     error?: string;
   };
   if (!res.ok || !body.access_token) {
@@ -118,6 +130,7 @@ async function accessToken(): Promise<string> {
   cached = {
     token: body.access_token,
     expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000,
+    scopes: (body.scope ?? "").split(" "),
   };
   return cached.token;
 }
@@ -251,6 +264,73 @@ export async function getVideoStatus(id: string): Promise<VideoStatus> {
   };
 }
 
+// ---- Captions (read only) ---------------------------------------------------
+
+const CAPTIONS_TIMEOUT_MS = 15_000;
+const CAPTIONS_MAX_BYTES = 2_000_000;
+
+/** Whether the stored token may read captions. One from before slice 2b may not. */
+export async function captionsAllowed(): Promise<boolean> {
+  if (!youTubeUploadConfigured()) return false;
+  await accessToken();
+  return cached?.scopes.includes(CAPTIONS_SCOPE) ?? false;
+}
+
+/** GET one captions address, with a limit on how long it takes and how big it is. */
+async function readCaptions(path: string): Promise<string> {
+  const token = await accessToken();
+  try {
+    const res = await fetch(`${API}/captions${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(CAPTIONS_TIMEOUT_MS),
+    });
+    if (!res.ok || !res.body) {
+      console.error("[youtube] reading captions failed:", res.status);
+      throw new YouTubeError("YouTube didn't give the captions. Please try again later.", res.status);
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.length;
+      if (size > CAPTIONS_MAX_BYTES) throw new YouTubeError("Those captions are too long to save.");
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  } catch (err) {
+    if (err instanceof YouTubeError) throw err;
+    console.error("[youtube] reading captions failed:", err instanceof Error ? err.name : "unknown");
+    throw new YouTubeError("Couldn't reach YouTube. Please try again later.");
+  }
+}
+
+/** A video's caption tracks (captions.list). */
+export async function listCaptionTracks(videoId: string): Promise<CaptionTrack[]> {
+  const text = await readCaptions(`?part=snippet&videoId=${encodeURIComponent(videoId)}`);
+  let body: {
+    items?: Array<{
+      id?: string;
+      snippet?: { videoId?: string; trackKind?: string; language?: string; status?: string; isDraft?: boolean };
+    }>;
+  };
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new YouTubeError("YouTube returned an unexpected answer.");
+  }
+  return (body.items ?? []).flatMap(({ id, snippet: s }) =>
+    id && s && s.videoId === videoId
+      ? [{ id, kind: s.trackKind ?? "", language: s.language ?? "", status: s.status ?? "", isDraft: s.isDraft === true }]
+      : [],
+  );
+}
+
+/** One track as an SRT file (captions.download). */
+export async function downloadCaptionTrack(trackId: string): Promise<string> {
+  return readCaptions(`/${encodeURIComponent(trackId)}?tfmt=srt`);
+}
+
 // ---- Connecting the channel (admin, once) -----------------------------------
 
 export function buildConnectUrl(opts: {
@@ -329,6 +409,14 @@ export async function exchangeConnectCode(opts: {
     return {
       ok: false,
       reason: `That was the "${channel.title}" channel, not the family channel. Nothing was saved. Start again and pick the Mathieson Family channel.`,
+    };
+  }
+  const granted = (tokens.scope ?? "").split(" ");
+  if (!YOUTUBE_SCOPES.every((s) => granted.includes(s))) {
+    await revokeToken(tokens.refresh_token ?? tokens.access_token);
+    return {
+      ok: false,
+      reason: "Google didn't grant every permission the site asks for. Nothing was saved. Start again and leave every box ticked.",
     };
   }
   if (!tokens.refresh_token) {

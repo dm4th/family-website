@@ -81,7 +81,7 @@ export default async function YouTubeCallbackPage({
             <CopyTokenField value={outcome.refreshToken} />
             <p className="text-xs text-foreground-subtle">
               Treat this like a password: it lets the holder upload to the
-              family channel. Don&rsquo;t paste it anywhere else. If it ever
+              family channel, and edit or delete its videos. Don&rsquo;t paste it anywhere else. If it ever
               leaks, revoke it as described on the YouTube admin page.
             </p>
           </div>

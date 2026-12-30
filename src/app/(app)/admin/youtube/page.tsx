@@ -6,6 +6,7 @@ import { BriefingPanel, PageIntro } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { formatLongDate } from "@/lib/dates";
 import {
+  captionsAllowed,
   connectedChannel,
   expectedChannelId,
   youTubeConnectConfigured,
@@ -41,7 +42,11 @@ export default async function YouTubeAdminPage() {
       } else if (channel.id !== expectedChannelId()) {
         channelLine = `Connected to "${channel.title}", which is NOT the configured family channel. Reconnect below.`;
       } else {
-        channelLine = `Connected to "${channel.title}". Uploads through the site are on.`;
+        channelLine = `Connected to "${channel.title}". Uploads through the site are on. ${
+          (await captionsAllowed())
+            ? "Automatic transcripts are on."
+            : "Automatic transcripts aren't set up: reconnect the channel to add that permission."
+        }`;
       }
     } catch (err) {
       channelLine =
@@ -93,7 +98,8 @@ export default async function YouTubeAdminPage() {
           <p className="text-xs text-foreground-subtle">
             When Google asks which account to use, choose the Mathieson Family
             channel, not a personal account. The site checks this and refuses
-            any other channel.
+            any other channel. Leave every permission ticked: the site needs them all
+            to upload videos and read their captions.
           </p>
         </section>
       </BriefingPanel>
@@ -164,16 +170,21 @@ export default async function YouTubeAdminPage() {
               once.
             </li>
             <li>
-              Delete <code>YOUTUBE_REFRESH_TOKEN</code> in Vercel. Uploads turn
-              off; pasted links keep working.
+              Delete <code>YOUTUBE_REFRESH_TOKEN</code> in Vercel. Uploads and
+              automatic transcripts turn off; pasted links and transcripts keep
+              working.
             </li>
-            <li>Check YouTube Studio for videos nobody here uploaded, and delete them.</li>
+            <li>
+              Check YouTube Studio for videos nobody here uploaded, and delete
+              them. Check that no video was changed or is missing too.
+            </li>
             <li>When it&rsquo;s safe, connect the channel again from this page.</li>
           </ol>
           <p className="text-xs text-foreground-subtle">
-            The token can upload and read the family channel only. It can&rsquo;t
-            edit or delete videos, and it can&rsquo;t reach Gmail, Drive or this
-            site&rsquo;s data.
+            Whoever holds the token can upload to the family channel, and edit or
+            delete its videos: Google has no narrower permission for reading
+            captions. The site itself only uploads and reads. The token
+            can&rsquo;t reach Gmail, Drive or this site&rsquo;s data.
           </p>
         </section>
       </BriefingPanel>

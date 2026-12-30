@@ -76,6 +76,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 | 2 | **43 s1b**: read tools + guest-calendar RLS change | 43 s1a; 41 s1 merged (both touch property pages) | ✅ (PR #81) |
 | 2 | **43 s1c**: which stay a guest is on (invite picker + "Your stay") | 43 s1b | ✅ (PR #82) |
 | 2 | **41 s2**: transcripts, approved summaries and steps, and the connector's side of them (Claude Security scan) | 41 s1 | 🔨 (PR #93) |
+| 2 | **41 s2b**: automatic transcripts for the family channel | 41 s2 | 🔨 (PR #97) |
 | 3 | **40 s5**: trust intelligent import (builds the shared `import-proposals` module + eval) | 40 s4 | ⬜ |
 | 3 | **42 s2**: statements | 42 s1 | ✅ (PR #94) |
 | 3 | **43 s2a**: booking tools: request, cancel, approve, decline (Claude Security scan) | 43 s1b | ✅ (PR #83) |
@@ -101,6 +102,7 @@ One session and one branch per line. Lines within a wave can run in parallel. **
 - [x] 43 s2b's migration `20261228000001_agent_property_edits.sql` applied to prod, after both of 43 s2a's and 43 s2c's, and **before** PR #84 deploys (the live app keeps working in between) (done, confirmed by Dan 2026-12-27)
 - [x] 43 s3's migration `20261229000001_agent_admin_tools.sql` applied to prod **before** PR #86 deploys (the live app keeps working in between) (done, confirmed by Dan 2026-12-28)
 - [ ] 41 s2's migration `20270101000001_video_steps.sql` applied to prod **before** PR #93 deploys (the live app keeps working in between)
+- [ ] 41 s2b's migration `20270101000002_video_captions.sql` applied to prod, after 41 s2's and **before** its PR deploys; then the channel connected at `/admin/youtube` (steps in PRD 41 → slice 2b)
 - [x] 43 s1a's two migrations applied to prod (the trust no-agent-tokens one **before** dynamic registration is turned on), then the **Customize Access Token** hook set to `public.agent_access_token_hook`, then the OAuth server's authorization path set to `/oauth/consent` with dynamic client registration on → 43 s1a's connection tests (steps in PRD 43 → Implementation) (done, confirmed by Dan 2026-12-25)
 - [ ] 42 s2's migration `20270102000001_personal_finance_statements.sql` applied to prod **before** PR #94 deploys (the live app keeps working in between)
 - [x] `FINANCE_KEK` added to Vercel **Production only** → 42 s1 (done 2026-12-21)

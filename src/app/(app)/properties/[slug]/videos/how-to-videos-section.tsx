@@ -2,6 +2,8 @@ import { createClient } from "@/lib/supabase/server";
 import { fetchPropertyVideos } from "@/lib/properties";
 import { Markdown } from "@/components/markdown";
 import { SectionRule } from "@/components/shell";
+import { VISIT_CHECKS_MAX, captionsDue, wantsCaptions, type CaptionsRow } from "@/lib/videos/captions";
+import type { CaptionsStatus } from "@/lib/db/schema";
 import { youTubeUploadConfigured } from "@/lib/youtube/channel";
 import { readNotes, warningsFor, type VideoSteps } from "@/lib/videos/steps";
 import { suggestionsConfigured } from "@/lib/videos/suggest-steps";
@@ -33,6 +35,13 @@ export async function HowToVideosSection({
   const { data: rows } = await fetchPropertyVideos(supabase, propertyId);
 
   const videos = rows ?? [];
+  // Members' visits ask YouTube for missing transcripts, two videos at a time.
+  const captionsOn = !isGuest && youTubeUploadConfigured();
+  const checkNow = new Set(
+    captionsOn
+      ? videos.filter((v) => captionsDue(v as unknown as CaptionsRow, false)).slice(0, 2).map((v) => v.id)
+      : [],
+  );
   if (isGuest && videos.length === 0) return null;
 
   return (
@@ -83,6 +92,15 @@ export async function HowToVideosSection({
                 description: (v.description as string | null) ?? null,
                 processingStatus: v.processing_status as VideoTileData["processingStatus"],
                 transcript: (v.transcript as string | null) ?? null,
+                fromCaptions: v.transcript_source === "auto",
+                captions:
+                  captionsOn && wantsCaptions(v as unknown as CaptionsRow)
+                    ? {
+                        checkNow: checkNow.has(v.id),
+                        status: v.captions_status as CaptionsStatus | null,
+                        stillChecking: (v.captions_checks as number) < VISIT_CHECKS_MAX,
+                      }
+                    : null,
                 // A draft and what to check in it are for members. A guest's
                 // browser isn't sent them.
                 steps: isGuest

@@ -86,7 +86,7 @@ PGHOST=127.0.0.1 PGUSER=postgres POSTGREST=/path/to/postgrest \
 ```
 
 Expect `ALL PASSED` (248 checks). A plain run goes on through the bookings,
-edits, admin, videos, how-to and writes suites below, in about four minutes with the build. `SKIP_BUILD=1` reuses the
+edits, admin, videos, how-to, captions and writes suites below, in about four minutes with the build. `SKIP_BUILD=1` reuses the
 last build. The people and places are made up: `supabase/tests/prd43-s1b-fixtures.sql`.
 
 Slice 1b's database rules have their own suite:
@@ -266,3 +266,12 @@ changing the prompt or the model:
 npx tsx evals/videos/steps-check.mts
 npx tsx --env-file=.env.local evals/videos/steps-eval.mts
 ```
+
+## 12. Transcripts from YouTube's captions (PRD 41 slice 2b)
+
+`captions.mjs` runs after how-to in `parity.sh` and expects `ALL PASSED` (33
+checks). It covers which videos the site asks about and how often, what it saves,
+that a person's transcript stays, and every call made with the channel's token. A
+stand-in answers as Google, so it doesn't show what the real one allows. The
+database half (16 checks) is `supabase/tests/prd41-s2b.sql`, and
+`npx tsx evals/videos/captions-check.mts` (20 checks) needs nothing running.
