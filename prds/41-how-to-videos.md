@@ -232,7 +232,7 @@ All on scratch databases with made-up people and videos.
 | Main's build on the new schema | all its suites passed on the final migration. In an earlier run beside other load, one edits check (six saves at once) failed; it passed on a quiet machine |
 | `steps-check.mts` (no key needed) | 71 checks, 0 failed |
 | Browser walk at 390 and 1280 pixels | paste, suggest, edit, approve, and a guest's view |
-| Claude Security scan of the branch (`c1120dd`, medium) | 2 findings, both low, both fixed since: drafts moved to their own table, and the check for spoken codes stops at 50 (transcripts are also capped at 200,000 characters in the database). The fixes have the tests above but haven't been scanned again |
+| Claude Security scan of the branch (`c1120dd`, medium) | 2 findings, both low, both fixed since: drafts moved to their own table, and the check for spoken codes stops at 50 (transcripts are also capped at 200,000 characters in the database). Slice 2b's scan covered the fixes and reported nothing in them |
 | **`steps-eval.mts` (the real model)** | **Not run: it needs `ANTHROPIC_API_KEY`, which the build session doesn't have.** In `how-to.mjs` a stand-in answers as Claude, so nothing here shows how good the real drafts are |
 
 ### Rollout
@@ -258,7 +258,7 @@ A video on the family channel gets its transcript from YouTube's captions, wheth
 ### Decisions made during build
 - **Asked on a visit.** When a member opens a property page, the site asks about up to two videos at a time that have no transcript. If captions aren't ready, it waits 10 minutes, then 1, 6, 24, 24, 72 and 168 hours, and after 8 checks only the **Check YouTube Now** button asks (at most every 15 minutes). No scheduled job.
 - **Quota.** By Google's published costs as reported elsewhere (its own page couldn't be opened from the build session), a check is about 50 units and a download about 200, out of 10,000 a day. Uploading has its own limit.
-- **The browser names one of our videos and nothing else.** The server looks up the YouTube ID, checks that the person may change the video, and confirms with YouTube that it's on the family channel. Answers are limited to 15 seconds and 2 MB, and redirects are refused.
+- **The browser names one of our videos and nothing else.** The server looks up the YouTube ID, checks that the person may change the video, and confirms with YouTube that it's on the family channel and unlisted or public, never private. Answers are limited to 15 seconds and 2 MB, and redirects are refused.
 - **A person's words stay.** Captions go only where nobody has pasted, edited or removed a transcript. The database enforces it.
 - **A person looks first if something sounds like a code or an address.** Guests and agents can read a transcript once it's saved, so those captions aren't saved. **Review the Captions** puts them in the form to edit and save. The check goes by patterns, so it can miss one.
 - **Steps follow as a draft** when nobody has started one. A person still approves them.
@@ -272,12 +272,12 @@ On scratch databases, with made-up people and videos, and **a stand-in answering
 |---|---|
 | `prd41-s2b.sql` | 16 checks, 0 failed. 6 deliberate breaks of the migration's rules, each caught |
 | Every other suite in `supabase/tests` | passed |
-| `captions.mjs` | 30 checks, all passed, with every call made to Google listed and checked |
+| `captions.mjs` | 33 checks, all passed, with every call made to Google listed and checked |
 | The rest of `parity.sh`, `open-forms`, `storage`, `media`, `site-storage`, `site-photos` | all passed |
 | `captions-check.mts` | 20 checks, 0 failed |
 | Slice 2's build and main's, on the new schema | their connector suites passed |
 | Browser walk at 390 and 1280 pixels | fetched, waiting, to review, another channel, and a guest's view |
-| Claude Security scan | not run yet |
+| Claude Security scan of this branch, slice 2 included (`baec7e1`, medium) | verified; 1 finding, low, fixed since: captions are fetched only for unlisted or public videos. The fix has tests and hasn't been scanned again |
 
 ### Owner steps
 The channel has never been connected, so this is the first-time setup. Connecting once covers uploads and transcripts.

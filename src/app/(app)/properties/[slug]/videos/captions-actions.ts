@@ -83,8 +83,15 @@ export async function fetchVideoCaptions(
     };
 
     const onYouTube = await getVideoStatus(video.youtube_id);
-    if (!onYouTube.found) return await found("waiting");
-    if (onYouTube.channelId !== expectedChannelId()) return await found("other_channel");
+    if (onYouTube.found && onYouTube.channelId !== expectedChannelId()) return await found("other_channel");
+    // The channel's token can read a private video. Whoever has the link can't, so
+    // its words don't belong on the site.
+    if (!onYouTube.found || !["unlisted", "public"].includes(onYouTube.privacyStatus ?? "")) {
+      const waiting = await found("waiting");
+      return byHand === true
+        ? { status: "error", message: "This video can't be watched by link on YouTube, so its captions weren't fetched." }
+        : waiting;
+    }
     const track = pickTrack(await listCaptionTracks(video.youtube_id));
     if (!track) return await found("waiting");
     const text = captionText(await downloadCaptionTrack(track.id));

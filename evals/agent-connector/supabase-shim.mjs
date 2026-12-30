@@ -34,7 +34,7 @@ function answerAsGoogle(asked, req, res, json) {
   if (url.pathname === "/token") return json(200, { access_token: "test-access", expires_in: 0, scope: scopes.join(" ") });
   if (url.pathname === "/youtube/v3/channels") return json(200, { items: [{ id: "UCtest-family", snippet: { title: "Test Family" } }] });
   if (url.pathname === "/youtube/v3/videos") {
-    return json(200, { items: videos[id] ? [{ snippet: { channelId: videos[id], title: "x" }, status: { privacyStatus: "unlisted", uploadStatus: "processed" } }] : [] });
+    return json(200, { items: videos[id] ? [{ snippet: { channelId: videos[id], title: "x" }, status: { privacyStatus: channel.privacy ?? "unlisted", uploadStatus: "processed" } }] : [] });
   }
   if (url.pathname === "/youtube/v3/captions") return json(200, { items: tracks[id] ?? [] });
   const file = files[decodeURIComponent(url.pathname.slice("/youtube/v3/captions/".length))];

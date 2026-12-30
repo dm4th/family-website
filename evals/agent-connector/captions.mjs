@@ -116,6 +116,19 @@ asked = await google(GOOD);
 check(r.status === "other_channel" && captionCalls(asked).length === 0, "another channel's video: no captions asked for", { r, asked });
 r = await ask(MEMBER, true);
 check(r.status === "other_channel" && (await google(GOOD)).length === 0, "and never asked about again", r);
+for (const privacy of ["private", "something new"]) {
+  fresh();
+  await google({ ...GOOD, privacy });
+  r = await ask(MEMBER);
+  sql(`update property_videos set captions_checked_at = now() - interval '20 minutes' where id = '${VIDEO}'`);
+  const byHand = await ask(MEMBER, true);
+  asked = await google(GOOD);
+  check(r.status === "waiting" && byHand.status === "error" && /can't be watched by link/.test(byHand.message) && captionCalls(asked).length === 0 && row().transcript === null, `a video that's ${privacy} on YouTube: no captions asked for`, { r, byHand, asked });
+}
+fresh();
+await google({ ...GOOD, privacy: "public" });
+r = await ask(MEMBER);
+check(r.status === "saved", "a public one: saved", r);
 for (const trouble of [403, 500, "move", "huge"]) {
   fresh();
   await google({ ...GOOD, trouble });
